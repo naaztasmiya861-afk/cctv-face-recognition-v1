@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CCTV Historical Facial Recognition & Sighting Search - Prototype v1</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="header-left">
+      <div class="brand-badge">
+        <span class="live-pulse"></span>
+        <span class="brand-title">CCTV-VISION SEARCH</span>
+        <span class="badge-v1">v1.0-PROTOTYPE</span>
+      </div>
+      <div class="system-status">
+        <span class="metric-label">STATUS:</span>
+        <span class="metric-value green">ENGINE READY</span>
+        <span class="divider">|</span>
+        <span class="metric-label">TARGET:</span>
+        <span class="metric-value">HISTORICAL CCTV ARCHIVE</span>
+      </div>
+    </div>
+    <div class="header-right">
+      <button class="nav-tab active" data-tab="tab-investigation">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        Investigation Dashboard
+      </button>
+      <button class="nav-tab" data-tab="tab-processing">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+        Batch Video Ingestion
+      </button>
+      <button class="nav-tab" data-tab="tab-gallery">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
+        Authorized Gallery (<span id="gallery-count">4</span>)
+      </button>
+      <button class="nav-tab" data-tab="tab-architecture">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        Pipeline Specs
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="app-body">
+
+    <!-- TAB 1: Investigation Dashboard (Default) -->
+    <section id="tab-investigation" class="tab-pane active">
+      <div class="investigation-grid">
+        
+        <!-- Video Player & CCTV Feed -->
+        <div class="video-panel card">
+          <div class="panel-header">
+            <div class="cam-info">
+              <span class="cam-badge" id="current-cam-badge">CAM-02 (Secure Lab Corridor)</span>
+              <span class="cam-timestamp" id="video-clock">2026-11-27 14:15:32 IST</span>
+            </div>
+            <div class="player-controls-top">
+              <select id="cam-selector" class="select-input">
+                <option value="cam-02">CAM-02: Secure Lab Corridor</option>
+                <option value="cam-01">CAM-01: Main HQ Entrance</option>
+                <option value="cam-03">CAM-03: Server Vault B1</option>
+              </select>
+              <button id="btn-toggle-play" class="btn btn-secondary btn-sm">Pause</button>
+              <button id="btn-reset-video" class="btn btn-secondary btn-sm">Restart</button>
+            </div>
+          </div>
+
+          <!-- Video & Canvas Viewport -->
+          <div class="viewport-wrapper">
+            <video id="cctv-video" loop playsinline muted crossorigin="anonymous" style="display:none;"></video>
+            <canvas id="cctv-viewport" width="854" height="480"></canvas>
+            <div class="cctv-hud-overlay">
+              <div class="hud-top-left">
+                <span class="rec-dot"></span> REC [ARCHIVED]
+                <div class="hud-sub">FPS: <span id="hud-fps">24</span> | DEC: NVDEC_SIM</div>
+              </div>
+              <div class="hud-top-right">
+                <span id="active-tracklet-counter">TRACKLETS: 0</span>
+              </div>
+              <div class="hud-bottom-left" id="hud-detection-label">
+                STANDBY: SCANNING FRAMES...
+              </div>
+            </div>
+          </div>
+
+          <!-- Timeline Scrubber -->
+          <div class="scrubber-bar">
+            <span id="current-time-display">00:00</span>
+            <input type="range" id="video-scrubber" min="0" max="100" value="0" step="0.1">
+            <span id="duration-display">00:45</span>
+          </div>
+
+          <!-- Quick Filters -->
+          <div class="filter-strip">
+            <div class="filter-group">
+              <label>Filter Person:</label>
+              <select id="filter-person" class="select-input select-sm">
+                <option value="all">All Enrolled Persons</option>
+              </select>
+            </div>
+            <div class="filter-group">
+              <label>Min Confidence:</label>
+              <input type="range" id="filter-confidence" min="0.4" max="0.95" step="0.05" value="0.65">
+              <span id="conf-val" class="pill">65%</span>
+            </div>
+            <button id="btn-export-audit" class="btn btn-outline btn-sm">
+              <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+              Export Incident Audit Log
+            </button>
+          </div>
+        </div>
+
+        <!-- Right Side: Real-Time Sighting Feed & Match Cards -->
+        <div class="sidebar-panel card">
+          <div class="panel-header">
+            <h3>Identified Authorized Sightings</h3>
+            <span class="count-pill" id="total-sightings-badge">0 Sightings</span>
+          </div>
+          <div class="sightings-list" id="sightings-container">
+            <!-- Dynamically populated sighting cards -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Spatio-Temporal Timeline Ribbon -->
+      <div class="timeline-panel card">
+        <div class="panel-header">
+          <div class="timeline-title-group">
+            <h3>Historical Timeline Visualizer</h3>
+            <span class="subtext">Click any sighting marker to automatically seek and highlight in CCTV video</span>
+          </div>
+          <div class="timeline-legend">
+            <span class="legend-item"><span class="legend-dot green"></span> High Confidence (&ge; 65%)</span>
+            <span class="legend-item"><span class="legend-dot yellow"></span> Review Candidate (50-64%)</span>
+            <span class="legend-item"><span class="legend-dot gray"></span> Unenrolled / Unknown</span>
+          </div>
+        </div>
+        <div class="timeline-canvas-container">
+          <div class="timeline-ruler" id="timeline-ruler"></div>
+          <div class="timeline-tracks" id="timeline-tracks">
+            <!-- Track lanes per camera -->
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Batch Video Ingestion & Processing -->
+    <section id="tab-processing" class="tab-pane">
+      <div class="processing-layout">
+        <div class="card">
+          <div class="panel-header">
+            <h3>Batch Video Ingestion Pipeline Configuration</h3>
+            <span class="badge-v1">High-Throughput Offline Mode</span>
+          </div>
+          <p class="section-desc">
+            Historical CCTV video processing optimizes for batch throughput rather than single-frame latency. Configure frame decimation, hardware decoding flags, and tracklet clustering below.
+          </p>
+
+          <div class="config-grid">
+            <div class="config-card">
+              <label>1. Video Source Selection</label>
+              <div class="source-options">
+                <label class="radio-label">
+                  <input type="radio" name="video-src-type" value="synthetic" checked>
+                  Use Pre-Generated Multi-Camera Historical Feeds (3 Feeds, 45s each)
+                </label>
+                <label class="radio-label">
+                  <input type="radio" name="video-src-type" value="custom">
+                  Upload Custom Surveillance Video (MP4 / WebM)
+                </label>
+              </div>
+              <div id="custom-file-upload-box" class="file-dropzone" style="display:none;">
+                <input type="file" id="video-file-input" accept="video/mp4,video/webm">
+                <p>Drag and drop CCTV video file or click to browse</p>
+                <span class="subtext">Supports H.264, H.265 (MP4), WebM</span>
+              </div>
+            </div>
+
+            <div class="config-card">
+              <label>2. Frame Sampling & Decimation (FPS)</label>
+              <p class="subtext">Skipping redundant frames cuts compute by 85% while capturing every pedestrian transit.</p>
+              <div class="slider-group">
+                <input type="range" id="sampling-fps" min="1" max="10" step="1" value="3">
+                <span id="sampling-fps-display" class="pill">3 FPS</span>
+              </div>
+            </div>
+
+            <div class="config-card">
+              <label>3. Quality Assessment Filter (MagFace Threshold)</label>
+              <p class="subtext">Automatically discards frames with motion blur, extreme head pose (>40&deg; yaw), or low resolution.</p>
+              <div class="slider-group">
+                <input type="range" id="quality-threshold" min="0.3" max="0.8" step="0.05" value="0.55">
+                <span id="quality-val" class="pill">0.55 Score</span>
+              </div>
+            </div>
+
+            <div class="config-card">
+              <label>4. Tracklet Grouping Strategy</label>
+              <p class="subtext">Groups persistent bounding boxes across frames using ByteTrack algorithm; extracts top-2 quality crops per trajectory.</p>
+              <select class="select-input" id="tracklet-strategy">
+                <option value="top2-avg">Best-2 Quality Average Pooling (Recommended)</option>
+                <option value="best1">Max-Quality Single Frame</option>
+                <option value="all-frames">Exhaustive Every-Frame (High Compute)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="action-footer">
+            <button id="btn-run-batch-pipeline" class="btn btn-primary">
+              <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              Execute Batch Detection & Matching Pipeline
+            </button>
+            <span id="pipeline-status-text" class="status-indicator">Ready to execute</span>
+          </div>
+
+          <!-- Pipeline Progress Visualizer -->
+          <div class="pipeline-progress-container" id="pipeline-progress" style="display:none;">
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" id="pipeline-progress-fill" style="width: 0%;"></div>
+            </div>
+            <div class="pipeline-step-metrics" id="pipeline-metrics">
+              <span>Decoded Frames: <strong id="metric-decoded">0</strong></span>
+              <span>Faces Detected: <strong id="metric-faces">0</strong></span>
+              <span>Tracklets Formed: <strong id="metric-tracklets">0</strong></span>
+              <span>Vector Searches: <strong id="metric-vectors">0</strong></span>
+              <span>Matches Confirmed: <strong id="metric-matches" class="green">0</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Authorized Personnel Gallery -->
+    <section id="tab-gallery" class="tab-pane">
+      <div class="card">
+        <div class="panel-header">
+          <div>
+            <h3>Authorized Enrolled Personnel Registry (Vector Gallery)</h3>
+            <span class="subtext">Reference embedding database (512-dimensional normalized ArcFace feature vectors)</span>
+          </div>
+          <button id="btn-open-enroll-modal" class="btn btn-primary btn-sm">
+            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+            Enroll New Individual
+          </button>
+        </div>
+
+        <div class="gallery-grid" id="gallery-cards-container">
+          <!-- Dynamically populated with enrolled personnel -->
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Pipeline Architecture & Technical Specs -->
+    <section id="tab-architecture" class="tab-pane">
+      <div class="card">
+        <div class="panel-header">
+          <h3>Historical CCTV Search Architecture Specification</h3>
+          <span class="badge-v1">Enterprise Blueprint</span>
+        </div>
+
+        <div class="specs-grid">
+          <div class="spec-card">
+            <h4>1. Video Ingestion & Decoding (NVDEC / PyAV)</h4>
+            <p>Historical files are chunked into 15-minute segments. Frame decimation drops from 25 FPS to 3 FPS, cutting decode volume from 90,000 to 10,800 frames per camera-hour. Hardware decoding via NVIDIA NVDEC runs directly into CUDA memory.</p>
+          </div>
+          <div class="spec-card">
+            <h4>2. Detection & Quality Scoring (SCRFD + MagFace)</h4>
+            <p>SCRFD (Sample and Computation Redistribution) handles small, off-axis CCTV faces down to 24px. MagFace scores sharpness, pose, and illumination. Sub-threshold frames are pruned before tracking.</p>
+          </div>
+          <div class="spec-card">
+            <h4>3. Multi-Object Tracking & Tracklets (ByteTrack)</h4>
+            <p>Associates bounding boxes across time into contiguous tracklets. Rather than computing 100 embeddings for a person walking across the corridor, the engine selects the top-2 quality crops and pools their embeddings.</p>
+          </div>
+          <div class="spec-card">
+            <h4>4. 512-D Embedding & Vector Search (ArcFace + Qdrant)</h4>
+            <p>ResNet-100 ArcFace generates unit-normalized 512-dimensional vectors. Cosine similarity against enrolled gallery: &ge; 0.65 (Authorized Match), 0.50–0.64 (Review Flag), &lt; 0.50 (Unenrolled).</p>
+          </div>
+        </div>
+
+        <div class="arch-flowchart-box">
+          <h4>Spatio-Temporal Pipeline Flow</h4>
+          <pre><code>[Historical Storage: MinIO/NAS] 
+       │ (Chunking: 15m MP4/H.264)
+       ▼
+[Hardware GPU Decoder: NVDEC] ──(3 FPS Decimation)──> [Face Detector: SCRFD TensorRT]
+                                                              │
+                                                              ▼
+[Quality Filter: MagFace] <──(Bounding Boxes)── [Multi-Object Tracker: ByteTrack]
+       │
+       ▼ (Best 2 Crops per Trajectory)
+[Feature Extractor: ArcFace 512-D] ──> [Vector Engine: Qdrant / Milvus (Cosine)]
+                                                              │
+                                                              ▼
+                                              [ClickHouse / Postgres Event DB]</code></pre>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Modal: Enroll New Person -->
+  <div id="enroll-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-content card">
+      <div class="panel-header">
+        <h3>Enroll Authorized Individual</h3>
+        <button id="btn-close-modal" class="btn-close">&times;</button>
+      </div>
+      <form id="enroll-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Full Name:</label>
+            <input type="text" id="enroll-name" class="text-input" placeholder="e.g. Dr. Jane Smith" required>
+          </div>
+          <div class="form-group">
+            <label>Person / Badge ID:</label>
+            <input type="text" id="enroll-badge" class="text-input" placeholder="e.g. AUTH-0492" required>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Department / Division:</label>
+            <input type="text" id="enroll-dept" class="text-input" placeholder="e.g. Core Facilities" required>
+          </div>
+          <div class="form-group">
+            <label>Clearance Level:</label>
+            <select id="enroll-clearance" class="select-input">
+              <option value="Level 1">Level 1 - General Access</option>
+              <option value="Level 2">Level 2 - Engineering</option>
+              <option value="Level 3">Level 3 - Secure Vault</option>
+              <option value="Level 4">Level 4 - High Security</option>
+              <option value="Level 5">Level 5 - Director Cleared</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Avatar / Portrait Color Accent:</label>
+          <div class="color-picker-row">
+            <label><input type="radio" name="avatar-color" value="#3b82f6" checked> Blue</label>
+            <label><input type="radio" name="avatar-color" value="#10b981"> Emerald</label>
+            <label><input type="radio" name="avatar-color" value="#8b5cf6"> Purple</label>
+            <label><input type="radio" name="avatar-color" value="#f59e0b"> Amber</label>
+            <label><input type="radio" name="avatar-color" value="#ec4899"> Rose</label>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="btn-cancel-enroll" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Generate 512-D Embedding & Enroll</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
