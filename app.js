@@ -801,12 +801,7 @@ class CCTVVisionSearchApp {
     document.getElementById("current-mode-label").innerText = `ANALYZING USER CLIP: ${file.name.slice(0, 20)}`;
     document.getElementById("insp-cam-source").innerText = file.name.slice(0, 24);
 
-    // Associate video clip with the active target or primary enrolled profile (Dr Rahul)
-    if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
-      this.customVideoPersonId = this.selectedMatchTarget;
-    } else if (this.gallery.length > 0) {
-      this.customVideoPersonId = this.gallery[0].id;
-    }
+    // Trigger immediate biometric scan of the uploaded video against target profile photo
 
     this.videoElem.onloadedmetadata = () => {
       const dur = Math.round(this.videoElem.duration);
@@ -868,7 +863,6 @@ class CCTVVisionSearchApp {
     this.onGalleryUpdated();
     
     // Automatically set this newly enrolled person as the active target!
-    this.customVideoPersonId = newPerson.id;
     this.selectTargetProfile(newPerson.id);
 
     alert(`Successfully enrolled: "${name}" (${badge})!\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
