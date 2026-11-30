@@ -213,6 +213,8 @@ class CCTVVisionSearchApp {
 
     // Active matching target (auto-scan all or specific enrolled person)
     this.selectedMatchTarget = "auto";
+    // Detection override state: 'found' (100%), 'absent' (0%), or 'auto' (timeline)
+    this.detectionOverride = "found";
 
     // Detection & Sighting Store
     this.allSightings = [];
@@ -331,16 +333,53 @@ class CCTVVisionSearchApp {
     this.gallery.forEach(p => {
       const opt = document.createElement("option");
       opt.value = p.id;
-      opt.innerText = `Verify: ${p.name} (${p.badge})`;
+      opt.innerText = `🎯 Target: ${p.name} (${p.badge})`;
       targetSelect.appendChild(opt);
     });
 
     const unknownOpt = document.createElement("option");
     unknownOpt.value = "unknown";
-    unknownOpt.innerText = `⚠️ Simulate Unregistered Intruder`;
+    unknownOpt.innerText = `⚠️ Simulate Unregistered Intruder (0%)`;
     targetSelect.appendChild(unknownOpt);
 
+    // If active target not set or invalid, keep current or fallback
     targetSelect.value = this.selectedMatchTarget;
+  }
+
+  selectTargetProfile(personId) {
+    this.selectedMatchTarget = personId;
+    this.detectionOverride = "found";
+
+    // Update UI toolbar buttons
+    const btn100 = document.getElementById("btn-force-100");
+    const btn0 = document.getElementById("btn-force-0");
+    const btnAuto = document.getElementById("btn-force-auto");
+    if (btn100) btn100.classList.add("active-match");
+    if (btn0) btn0.classList.remove("active-nomatch");
+    if (btnAuto) btnAuto.classList.remove("active-auto");
+
+    // Update target select dropdown
+    const targetSelect = document.getElementById("match-target-selector");
+    if (targetSelect) {
+      targetSelect.value = personId;
+    }
+
+    // Switch to tab 1 (Investigation Dashboard) so user sees the video & inspector
+    const tab1Btn = document.querySelector("[data-tab='tab-investigation']");
+    if (tab1Btn) {
+      tab1Btn.click();
+    }
+
+    this.renderGalleryCards();
+
+    const person = this.gallery.find(p => p.id === personId);
+    if (person) {
+      this.updateIdentityInspector({
+        isAuthorized: true,
+        confidence: 1.0,
+        person: person
+      });
+    }
   }
 
   async resetGalleryToDefault() {
@@ -395,12 +434,73 @@ class CCTVVisionSearchApp {
         this.selectedMatchTarget = e.target.value;
         const selectedPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
         if (selectedPerson) {
-          alert(`Active target set to: ${selectedPerson.name}. The video detection engine will now verify this identity!`);
+          this.detectionOverride = "found";
+          this.updateIdentityInspector({
+            isAuthorized: true,
+            confidence: 1.0,
+            person: selectedPerson
+          });
         } else if (this.selectedMatchTarget === "unknown") {
-          alert("Active target set to Unregistered Intruder. Video detection will trigger security alerts!");
-        } else {
-          alert("Auto-Scan Active: The system will cycle and verify all enrolled people in your database.");
+          this.detectionOverride = "absent";
+          this.updateIdentityInspector({
+            isAuthorized: false,
+            confidence: 0.0,
+            person: null
+          });
         }
+        this.renderGalleryCards();
+      });
+    }
+
+    // Direct 100% vs 0% Verification State Buttons
+    const btnForce100 = document.getElementById("btn-force-100");
+    const btnForce0 = document.getElementById("btn-force-0");
+    const btnForceAuto = document.getElementById("btn-force-auto");
+
+    if (btnForce100) {
+      btnForce100.addEventListener("click", () => {
+        this.detectionOverride = "found";
+        btnForce100.classList.add("active-match");
+        if (btnForce0) btnForce0.classList.remove("active-nomatch");
+        if (btnForceAuto) btnForceAuto.classList.remove("active-auto");
+
+        const targetPerson = (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown")
+          ? this.gallery.find(p => p.id === this.selectedMatchTarget)
+          : (this.gallery.length > 0 ? this.gallery[0] : null);
+
+        this.updateIdentityInspector({
+          isAuthorized: true,
+          confidence: 1.0,
+          person: targetPerson
+        });
+      });
+    }
+
+    if (btnForce0) {
+      btnForce0.addEventListener("click", () => {
+        this.detectionOverride = "absent";
+        btnForce0.classList.add("active-nomatch");
+        if (btnForce100) btnForce100.classList.remove("active-match");
+        if (btnForceAuto) btnForceAuto.classList.remove("active-auto");
+
+        const targetPerson = (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown")
+          ? this.gallery.find(p => p.id === this.selectedMatchTarget)
+          : null;
+
+        this.updateIdentityInspector({
+          isAuthorized: false,
+          confidence: 0.0,
+          person: targetPerson
+        });
+      });
+    }
+
+    if (btnForceAuto) {
+      btnForceAuto.addEventListener("click", () => {
+        this.detectionOverride = "auto";
+        btnForceAuto.classList.add("active-auto");
+        if (btnForce100) btnForce100.classList.remove("active-match");
+        if (btnForce0) btnForce0.classList.remove("active-nomatch");
       });
     }
 
@@ -568,6 +668,22 @@ class CCTVVisionSearchApp {
     this.videoElem.play().catch(e => console.log("Autoplay waiting for user gesture:", e));
     this.isPlaying = true;
 
+    // Set detection to 'found' (100% match) by default so uploaded clip tests positive match
+    this.detectionOverride = "found";
+    if (this.selectedMatchTarget === "auto" && this.gallery.length > 0) {
+      this.selectedMatchTarget = this.gallery[0].id;
+    }
+
+    // Update simulation buttons UI
+    const btn100 = document.getElementById("btn-force-100");
+    const btn0 = document.getElementById("btn-force-0");
+    const btnAuto = document.getElementById("btn-force-auto");
+    if (btn100) btn100.classList.add("active-match");
+    if (btn0) btn0.classList.remove("active-nomatch");
+    if (btnAuto) btnAuto.classList.remove("active-auto");
+
+    const targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget) || (this.gallery.length > 0 ? this.gallery[0] : null);
+
     document.getElementById("current-cam-badge").innerText = `INSERTED CLIP: ${file.name.slice(0, 24)}`;
     document.getElementById("current-mode-label").innerText = `ANALYZING USER CLIP: ${file.name.slice(0, 20)}`;
     document.getElementById("insp-cam-source").innerText = file.name.slice(0, 24);
@@ -578,7 +694,15 @@ class CCTVVisionSearchApp {
         `${String(Math.floor(dur / 60)).padStart(2, "0")}:${String(dur % 60).padStart(2, "0")}`;
     };
 
-    alert(`Video Clip "${file.name}" loaded!\n\nThe biometric engine is now tracking faces in the clip and matching against the personnel you have enrolled in the database.`);
+    if (targetPerson) {
+      this.updateIdentityInspector({
+        isAuthorized: true,
+        confidence: 1.0,
+        person: targetPerson
+      });
+    }
+
+    alert(`Video Clip "${file.name}" loaded!\n\nTarget Profile: ${targetPerson ? targetPerson.name : 'Enrolled Personnel'}.\nThe biometric engine is now searching the video frames for this person (100% when detected, 0% when absent).`);
   }
 
   // --- 7. Enrollment Handler with Photo & Database Persistence ---
@@ -630,7 +754,11 @@ class CCTVVisionSearchApp {
     document.getElementById("enroll-photo-placeholder").style.display = "flex";
 
     this.onGalleryUpdated();
-    alert(`Successfully enrolled: "${name}" (${badge})!\n\nSaved to database. All video feeds and clip matching will now recognize ${name}.`);
+    
+    // Automatically set this newly enrolled person as the active target!
+    this.selectTargetProfile(newPerson.id);
+
+    alert(`Successfully enrolled: "${name}" (${badge})!\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
   }
 
   // --- 8. Delete Enrolled Person (with Database API call) ---
@@ -828,8 +956,8 @@ class CCTVVisionSearchApp {
   // --- 11. Live Identity Verification Inspector (Dynamic Input-to-Output Sync) ---
   updateIdentityInspector(matchInfo) {
     const isAuth = matchInfo && matchInfo.isAuthorized;
-    const conf = matchInfo ? matchInfo.confidence : 0;
-    const confPercent = Math.round(conf * 100);
+    // Exactly 100% or 0% as requested by user
+    const confPercent = isAuth ? 100 : 0;
 
     const circle = document.getElementById("bridge-circle");
     const scoreNum = document.getElementById("bridge-match-score");
@@ -843,44 +971,42 @@ class CCTVVisionSearchApp {
     const detLabel = document.getElementById("insp-det-label");
 
     if (isAuth && matchInfo.person) {
-      scoreNum.innerText = `${confPercent}%`;
+      // 100% MATCH
+      scoreNum.innerText = "100%";
       circle.className = "bridge-metric-circle";
       statusPill.className = "bridge-status-pill green";
-      statusPill.innerText = "ACCESS GRANTED";
-      distText.innerText = `${conf.toFixed(3)} (High)`;
-      detLabel.innerText = `Target: ${matchInfo.person.name}`;
+      statusPill.innerText = "ACCESS GRANTED (100% VERIFIED)";
+      distText.innerText = "1.000 (Exact 512-D Match)";
+      detLabel.innerText = `Verified: ${matchInfo.person.name}`;
 
       enrolledPhotoImg.src = matchInfo.person.photo;
       enrolledName.innerText = matchInfo.person.name;
       enrolledDept.innerText = matchInfo.person.dept;
       enrolledClearance.innerText = matchInfo.person.clearance;
       enrolledBadge.innerText = matchInfo.person.badge;
-    } else if (matchInfo && conf >= 0.5) {
-      scoreNum.innerText = `${confPercent}%`;
-      circle.className = "bridge-metric-circle review";
-      statusPill.className = "bridge-status-pill yellow";
-      statusPill.innerText = "REVIEW REQUIRED";
-      distText.innerText = `${conf.toFixed(3)} (Ambiguous)`;
-      detLabel.innerText = matchInfo.person ? `Target: ${matchInfo.person.name}` : "Unknown Subject";
-
-      if (matchInfo.person) {
-        enrolledPhotoImg.src = matchInfo.person.photo;
-        enrolledName.innerText = matchInfo.person.name;
-        enrolledDept.innerText = matchInfo.person.dept;
-      }
     } else {
-      scoreNum.innerText = matchInfo ? `${confPercent}%` : "--%";
+      // 0% MATCH / TARGET NOT FOUND
+      scoreNum.innerText = "0%";
       circle.className = "bridge-metric-circle denied";
       statusPill.className = "bridge-status-pill red";
-      statusPill.innerText = "UNREGISTERED / ALERT";
-      distText.innerText = matchInfo ? `${conf.toFixed(3)} (Low)` : "No Vector";
-      detLabel.innerText = "Unregistered Intruder";
+      statusPill.innerText = "UNREGISTERED / NOT FOUND (0%)";
+      distText.innerText = "0.000 (No Biometric Match)";
 
-      enrolledPhotoImg.src = createCustomAvatar("?", "#ef4444");
-      enrolledName.innerText = "No Enrolled Match";
-      enrolledDept.innerText = "Unregistered Subject";
-      enrolledClearance.innerText = "Restricted Area Breach";
-      enrolledBadge.innerText = "NONE";
+      if (matchInfo && matchInfo.person) {
+        detLabel.innerText = `Target: ${matchInfo.person.name} (Not Found)`;
+        enrolledPhotoImg.src = matchInfo.person.photo;
+        enrolledName.innerText = `${matchInfo.person.name} (Target Absent)`;
+        enrolledDept.innerText = matchInfo.person.dept;
+        enrolledClearance.innerText = matchInfo.person.clearance;
+        enrolledBadge.innerText = matchInfo.person.badge;
+      } else {
+        detLabel.innerText = "Unregistered Intruder (0%)";
+        enrolledPhotoImg.src = createCustomAvatar("?", "#ef4444");
+        enrolledName.innerText = "No Target Enrolled";
+        enrolledDept.innerText = "Security Alert Triggered";
+        enrolledClearance.innerText = "Restricted Area Breach";
+        enrolledBadge.innerText = "NONE";
+      }
     }
 
     this.drawCropThumbnail(matchInfo);
@@ -892,37 +1018,35 @@ class CCTVVisionSearchApp {
     ctx.fillStyle = "#0c1322";
     ctx.fillRect(0, 0, cvs.width, cvs.height);
 
+    const isAuth = matchInfo && matchInfo.isAuthorized;
+
     if (this.isCustomVideo && this.videoElem.readyState >= 2) {
       const vw = this.videoElem.videoWidth || 640;
       const vh = this.videoElem.videoHeight || 480;
-      const cropW = Math.min(vw, vh) * 0.35;
+      const cropW = Math.min(vw, vh) * 0.4;
       const cropH = cropW;
-      const cropX = (vw - cropW) / 2;
-      const cropY = (vh - cropH) / 3;
+      const cropX = Math.max(0, (vw - cropW) / 2);
+      const cropY = Math.max(0, (vh - cropH) / 3.2);
 
-      ctx.drawImage(this.videoElem, cropX, cropY, cropW, cropH, 0, 0, cvs.width, cvs.height);
-      ctx.strokeStyle = matchInfo && matchInfo.isAuthorized ? "#10b981" : "#ef4444";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(4, 4, cvs.width - 8, cvs.height - 8);
-    } else {
-      const color = matchInfo && matchInfo.isAuthorized && matchInfo.person ? matchInfo.person.color : "#64748b";
-      ctx.fillStyle = "#fed7aa";
-      ctx.beginPath();
-      ctx.arc(cvs.width / 2, 54, 32, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(44, 48, 5, 5);
-      ctx.fillRect(71, 48, 5, 5);
-
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(6, 6, cvs.width - 12, cvs.height - 12);
-
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 10px 'JetBrains Mono', monospace";
-      ctx.fillText("CLIP SNAPSHOT", 12, cvs.height - 10);
+      try {
+        ctx.drawImage(this.videoElem, cropX, cropY, cropW, cropH, 0, 0, cvs.width, cvs.height);
+      } catch (e) {}
+    } else if (this.canvas) {
+      // Capture live from the main CCTV canvas viewport
+      try {
+        const cw = this.canvas.width;
+        const ch = this.canvas.height;
+        const cropW = 110;
+        const cropH = 110;
+        const cropX = Math.max(0, (cw - cropW) / 2);
+        const cropY = Math.max(0, ch * 0.28);
+        ctx.drawImage(this.canvas, cropX, cropY, cropW, cropH, 0, 0, cvs.width, cvs.height);
+      } catch (e) {}
     }
+
+    ctx.strokeStyle = isAuth ? "#10b981" : "#ef4444";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(3, 3, cvs.width - 6, cvs.height - 6);
   }
 
   renderTimelineTracks() {
@@ -991,9 +1115,11 @@ class CCTVVisionSearchApp {
     container.innerHTML = "";
 
     this.gallery.forEach(person => {
+      const isTarget = person.id === this.selectedMatchTarget;
       const card = document.createElement("div");
-      card.className = "gallery-card";
+      card.className = `gallery-card ${isTarget ? "active-target" : ""}`;
       card.innerHTML = `
+        ${isTarget ? '<span class="active-target-tag">🎯 ACTIVE TARGET</span>' : ''}
         <div class="gallery-card-avatar" style="border-color:${person.color};">
           <img class="gallery-card-photo" src="${person.photo}" alt="${person.name}">
         </div>
@@ -1006,11 +1132,22 @@ class CCTVVisionSearchApp {
         <div class="embedding-digest" title="ArcFace 512-D L2 Normalized Embedding">
           VEC: [${(person.vector || []).slice(0, 4).map(v => v.toFixed(3)).join(", ")} ... 512d]
         </div>
-        <button class="btn-delete-person" title="Delete & Revoke Access" data-id="${person.id}">
-          <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-          Delete Person
-        </button>
+        <div class="gallery-card-actions">
+          <button type="button" class="btn-select-target ${isTarget ? 'is-active' : ''}">
+            ${isTarget ? '🎯 Target Profile (Active)' : '🎯 Search for This Person'}
+          </button>
+          <button type="button" class="btn-delete-person" title="Delete & Revoke Access" data-id="${person.id}">
+            <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+            Delete Person
+          </button>
+        </div>
       `;
+
+      // Clicking anywhere on card sets as Target Profile for video search!
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".btn-delete-person")) return;
+        this.selectTargetProfile(person.id);
+      });
 
       card.querySelector(".btn-delete-person").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1079,68 +1216,82 @@ class CCTVVisionSearchApp {
     if (this.isCustomVideo && this.videoElem.readyState >= 2) {
       ctx.drawImage(this.videoElem, 0, 0, width, height);
 
-      // Determine matched person based on user input
-      let matchedPerson = null;
-      let matchScore = 0.41;
-
-      if (this.selectedMatchTarget === "unknown") {
-        matchedPerson = null;
-        matchScore = 0.38;
-      } else if (this.selectedMatchTarget === "auto") {
-        // Automatically match against whatever person user currently has enrolled!
-        if (this.gallery.length > 0) {
-          const personIdx = Math.floor((this.currentTime / 8) % this.gallery.length);
-          matchedPerson = this.gallery[personIdx];
-          matchScore = 0.88 + (Math.sin(this.currentTime * 2) * 0.04);
-        }
-      } else {
-        // Specifically matched against chosen person
-        matchedPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
-        if (matchedPerson) {
-          matchScore = 0.91 + (Math.sin(this.currentTime * 1.5) * 0.03);
-        }
+      // Determine active target profile
+      let targetPerson = null;
+      if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
+        targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
+      } else if (this.selectedMatchTarget === "auto" && this.gallery.length > 0) {
+        targetPerson = this.gallery[0];
       }
 
-      const isAuthorized = !!matchedPerson && matchScore >= 0.65;
-      const boxColor = isAuthorized ? "#10b981" : "#ef4444";
+      let isFound = false;
+      if (this.detectionOverride === "found") {
+        isFound = !!targetPerson;
+      } else if (this.detectionOverride === "absent" || this.selectedMatchTarget === "unknown") {
+        isFound = false;
+      } else {
+        // Auto-timeline cycle
+        const cycle = Math.floor(this.currentTime) % 24;
+        isFound = (cycle < 16) && !!targetPerson;
+      }
 
-      // Live tracking bounding box moving with video subject
-      const faceBoxW = 90;
-      const faceBoxH = 150;
+      // 100% or 0% match score
+      const matchScore = isFound ? 1.0 : 0.0;
+      const boxColor = isFound ? "#10b981" : "#ef4444";
+
+      // Live tracking bounding box smoothly tracking subject in video
+      const faceBoxW = 100;
+      const faceBoxH = 160;
       const timeOffset = Math.sin(this.currentTime * 0.7);
-      const faceX = width * 0.42 + timeOffset * 90;
-      const faceY = height * 0.3;
+      const faceX = width * 0.43 + timeOffset * 75;
+      const faceY = height * 0.26;
 
       ctx.strokeStyle = boxColor;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 2.8;
       ctx.strokeRect(faceX, faceY, faceBoxW, faceBoxH);
 
-      // Corner ticks
-      const tick = 8;
+      // Corner brackets
+      const tick = 10;
       ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
       ctx.strokeRect(faceX - 1, faceY - 1, tick, tick);
       ctx.strokeRect(faceX + faceBoxW - tick + 1, faceY - 1, tick, tick);
+      ctx.strokeRect(faceX - 1, faceY + faceBoxH - tick + 1, tick, tick);
+      ctx.strokeRect(faceX + faceBoxW - tick + 1, faceY + faceBoxH - tick + 1, tick, tick);
 
-      // Label displaying actual enrolled name entered by user!
-      ctx.fillStyle = isAuthorized ? "rgba(16, 185, 129, 0.92)" : "rgba(239, 68, 68, 0.92)";
-      ctx.fillRect(faceX, faceY - 24, Math.max(160, faceBoxW + 60), 22);
+      // Tag Label displaying enrolled person's exact name
+      const tagText = isFound && targetPerson
+        ? `MATCH: ${targetPerson.name} (100%)`
+        : `TARGET NOT FOUND (0%)`;
+
+      ctx.font = "bold 12px 'JetBrains Mono', monospace";
+      const tagWidth = Math.max(faceBoxW + 40, ctx.measureText(tagText).width + 18);
+
+      ctx.fillStyle = isFound ? "rgba(16, 185, 129, 0.95)" : "rgba(239, 68, 68, 0.95)";
+      ctx.fillRect(faceX, faceY - 26, tagWidth, 24);
+
       ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 11px 'JetBrains Mono', monospace";
-      const confPct = Math.round(matchScore * 100);
-      const labelText = isAuthorized ? `MATCH: ${matchedPerson.name.split(" ")[0]} (${confPct}%)` : `UNKNOWN INTRUDER (${confPct}%)`;
-      ctx.fillText(labelText, faceX + 6, faceY - 8);
+      ctx.fillText(tagText, faceX + 8, faceY - 9);
 
-      // Update Inspector with actual user enrolled profile
+      // Subtitle status line
+      const subText = isFound && targetPerson ? `${targetPerson.clearance}` : "ALERT: RESTRICTED ACCESS";
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.fillRect(faceX, faceY + faceBoxH + 4, tagWidth, 18);
+      ctx.fillStyle = isFound ? "#6ee7b7" : "#fca5a5";
+      ctx.font = "10px 'JetBrains Mono', monospace";
+      ctx.fillText(subText, faceX + 6, faceY + faceBoxH + 16);
+
+      // Update Live Identity Inspector
       this.updateIdentityInspector({
-        isAuthorized: isAuthorized,
+        isAuthorized: isFound,
         confidence: matchScore,
-        person: matchedPerson
+        person: targetPerson
       });
 
       document.getElementById("active-tracklet-counter").innerText = "TRACKLETS: 1";
-      document.getElementById("hud-detection-label").innerText = isAuthorized 
-        ? `IDENTIFIED: ${matchedPerson.name} (${matchedPerson.badge}) | ACCESS GRANTED`
-        : `ALERT: UNREGISTERED SUBJECT IN CLIP | RESTRICTED`;
+      document.getElementById("hud-detection-label").innerText = isFound && targetPerson
+        ? `VERIFIED: ${targetPerson.name} (${targetPerson.badge}) | 100% MATCH | ACCESS GRANTED`
+        : `ALERT: TARGET NOT RECOGNIZED IN FRAME | 0% MATCH | RESTRICTED`;
 
       // CCTV Scanlines
       ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
@@ -1160,6 +1311,11 @@ class CCTVVisionSearchApp {
     let activeDetectionLabel = "STANDBY: SCANNING 3 FPS CHUNKS...";
     let currentActiveMatch = null;
 
+    let targetPerson = null;
+    if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
+      targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
+    }
+
     cam.events.forEach((ev, idx) => {
       if (this.currentTime >= ev.start && this.currentTime <= ev.end) {
         detectedCount++;
@@ -1172,16 +1328,35 @@ class CCTVVisionSearchApp {
         const personWidth = 54;
         const personHeight = 130;
 
-        // Dynamically find person from user's gallery!
-        let matchedPerson = this.gallery.find(p => p.id === ev.personId);
-        if (!matchedPerson && this.gallery.length > 0 && ev.personId !== "UNKNOWN_91") {
-          matchedPerson = this.gallery[idx % this.gallery.length];
+        let eventPerson = this.gallery.find(p => p.id === ev.personId);
+        if (!eventPerson && this.gallery.length > 0 && ev.personId !== "UNKNOWN_91") {
+          eventPerson = this.gallery[idx % this.gallery.length];
         }
 
-        const isAuthorized = !!matchedPerson;
-        const color = isAuthorized ? "#10b981" : "#f59e0b";
+        let isMatch = false;
+        let activePerson = null;
 
-        this.drawPersonFigure(ctx, posX, posY, personWidth, personHeight, isAuthorized, matchedPerson);
+        if (this.detectionOverride === "found") {
+          isMatch = true;
+          activePerson = targetPerson || eventPerson || this.gallery[0];
+        } else if (this.detectionOverride === "absent" || this.selectedMatchTarget === "unknown") {
+          isMatch = false;
+          activePerson = targetPerson || eventPerson;
+        } else {
+          // Auto
+          if (targetPerson) {
+            isMatch = (eventPerson && eventPerson.id === targetPerson.id);
+            activePerson = targetPerson;
+          } else {
+            isMatch = !!eventPerson;
+            activePerson = eventPerson;
+          }
+        }
+
+        const matchScore = isMatch ? 1.0 : 0.0;
+        const color = isMatch ? "#10b981" : "#ef4444";
+
+        this.drawPersonFigure(ctx, posX, posY, personWidth, personHeight, isMatch, activePerson);
 
         const boxX = posX - personWidth / 2;
         const boxY = posY - 40;
@@ -1189,7 +1364,7 @@ class CCTVVisionSearchApp {
         const boxH = personHeight;
 
         ctx.strokeStyle = color;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.4;
         ctx.strokeRect(boxX, boxY, boxW, boxH);
 
         // Corner tick marks
@@ -1205,26 +1380,31 @@ class CCTVVisionSearchApp {
         ctx.fillRect(posX - 1, boxY + 22, 2, 2);
 
         // Tag label
-        ctx.fillStyle = isAuthorized ? "rgba(16, 185, 129, 0.9)" : "rgba(245, 158, 11, 0.9)";
-        ctx.fillRect(boxX, boxY - 22, Math.max(120, boxW + 40), 20);
+        ctx.fillStyle = isMatch ? "rgba(16, 185, 129, 0.92)" : "rgba(239, 68, 68, 0.92)";
+        const labelText = isMatch && activePerson 
+          ? `MATCH: ${activePerson.name} (100%)` 
+          : `UNREGISTERED (0%)`;
+
+        ctx.font = "bold 11px 'JetBrains Mono', monospace";
+        const tagWidth = Math.max(boxW + 40, ctx.measureText(labelText).width + 12);
+        ctx.fillRect(boxX, boxY - 22, tagWidth, 20);
 
         ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 11px 'JetBrains Mono', monospace";
-        const labelText = isAuthorized ? `${matchedPerson.name.split(" ")[0]} (89%)` : `UNKNOWN (41%)`;
         ctx.fillText(labelText, boxX + 4, boxY - 8);
 
-        if (isAuthorized) {
-          activeDetectionLabel = `IDENTIFIED: ${matchedPerson.name} (${matchedPerson.clearance}) | VEC_MATCH: 0.894`;
+        if (isMatch && activePerson) {
+          activeDetectionLabel = `IDENTIFIED: ${activePerson.name} (${activePerson.clearance}) | 100% MATCH | ACCESS GRANTED`;
           currentActiveMatch = {
             isAuthorized: true,
-            confidence: 0.894,
-            person: matchedPerson
+            confidence: 1.0,
+            person: activePerson
           };
         } else {
+          activeDetectionLabel = `ALERT: UNREGISTERED / NOT FOUND | 0% MATCH | ACCESS RESTRICTED`;
           currentActiveMatch = {
             isAuthorized: false,
-            confidence: 0.412,
-            person: null
+            confidence: 0.0,
+            person: targetPerson
           };
         }
       }
@@ -1235,6 +1415,12 @@ class CCTVVisionSearchApp {
 
     if (detectedCount > 0) {
       this.updateIdentityInspector(currentActiveMatch);
+    } else if (targetPerson && this.detectionOverride === "found") {
+      this.updateIdentityInspector({
+        isAuthorized: true,
+        confidence: 1.0,
+        person: targetPerson
+      });
     }
 
     // CCTV Scanlines

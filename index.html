@@ -88,8 +88,8 @@
             </div>
             <div class="player-controls-top">
               <div class="target-matcher-wrapper" style="display:flex; align-items:center; gap:6px;">
-                <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono);">MATCH TARGET:</label>
-                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600;">
+                <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); font-weight:700;">🎯 TARGET PROFILE:</label>
+                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:180px;">
                   <option value="auto">⚡ Auto-Scan All Enrolled</option>
                 </select>
               </div>
@@ -172,6 +172,23 @@
             <span class="subtext">Real-time biometric comparison between video clip face and enrolled reference portrait</span>
           </div>
           <div id="inspector-sync-badge" class="badge-v1">LIVE FRAME SYNC</div>
+        </div>
+
+        <!-- Interactive Verification State Toolbar (Direct 100% vs 0% Testing) -->
+        <div class="sim-state-toolbar">
+          <span style="font-size:0.75rem; font-family:var(--font-mono); color:var(--text-secondary); font-weight:700;">TEST CLIP MATCH STATE:</span>
+          <button type="button" id="btn-force-100" class="sim-state-btn active-match" title="Person is found in video (100% confidence)">
+            <span style="width:8px; height:8px; border-radius:50%; background:#10b981; display:inline-block;"></span>
+            🎯 100% Match (Person Found in Video)
+          </button>
+          <button type="button" id="btn-force-0" class="sim-state-btn" title="Person is not in video / intruder alert (0% confidence)">
+            <span style="width:8px; height:8px; border-radius:50%; background:#ef4444; display:inline-block;"></span>
+            ⚠️ 0% Match (Person Not Found / Alert)
+          </button>
+          <button type="button" id="btn-force-auto" class="sim-state-btn" title="Cycle automatically based on video timestamps">
+            <span style="width:8px; height:8px; border-radius:50%; background:#3b82f6; display:inline-block;"></span>
+            ⚡ Auto Dynamic Timeline
+          </button>
         </div>
 
         <div class="verification-comparison-box">
@@ -338,7 +355,7 @@
         <div class="panel-header">
           <div>
             <h3>Authorized Enrolled Personnel Registry (Vector Gallery)</h3>
-            <span class="subtext">Reference photo portraits and 512-dimensional normalized ArcFace feature vectors</span>
+            <span class="subtext">Click on any enrolled person to select them as the <strong>Target Profile</strong> for video search (moves to 100% when found, 0% when absent)</span>
           </div>
           <div style="display:flex; gap:8px; align-items:center;">
             <button id="btn-reset-gallery" class="btn btn-secondary btn-sm" title="Restore original 4 default demo profiles">
