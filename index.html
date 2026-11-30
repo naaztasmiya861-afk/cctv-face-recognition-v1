@@ -64,10 +64,16 @@
           </div>
         </div>
         <div class="clip-bar-actions">
+          <div class="clip-bar-target-wrapper" style="display:flex; align-items:center; gap:6px; background:rgba(15,23,42,0.9); padding:5px 12px; border-radius:6px; border:1px solid rgba(16,185,129,0.4);">
+            <label for="clip-bar-target-select" style="font-size:0.75rem; font-weight:700; color:#6ee7b7; font-family:var(--font-mono); margin:0; white-space:nowrap;">🎯 1. CHOOSE TARGET:</label>
+            <select id="clip-bar-target-select" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:180px;">
+              <option value="auto">⚡ Auto-Scan All Enrolled</option>
+            </select>
+          </div>
           <input type="file" id="direct-clip-input" accept="video/mp4,video/webm" style="display:none;">
           <button id="btn-upload-direct-clip" class="btn btn-primary">
             <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-            Upload / Insert Video Clip
+            2. Upload Video & Verify
           </button>
           <div class="quick-sample-buttons">
             <button class="btn btn-secondary btn-sm" id="btn-quick-sample-lab">Feed: Lab Corridor</button>

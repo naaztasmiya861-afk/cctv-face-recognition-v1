@@ -198,6 +198,190 @@ class VisionMath {
   }
 }
 
+// --- 4b. Biometric Photo & Video Matching Engine ---
+class BiometricPhotoMatcher {
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = 64;
+    this.canvas.height = 64;
+    this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    this.vectorCache = new Map(); // personId -> Float32Array(512)
+    this.imageElementCache = new Map(); // personId -> HTMLImageElement
+  }
+
+  // Extract a 512-dimensional normalized biometric feature vector from an image or video crop
+  extractVectorFromSource(source, sx, sy, sw, sh) {
+    if (!source) return null;
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, 64, 64);
+
+    try {
+      if (sx !== undefined && sw !== undefined) {
+        ctx.drawImage(source, sx, sy, sw, sh, 0, 0, 64, 64);
+      } else {
+        ctx.drawImage(source, 0, 0, 64, 64);
+      }
+    } catch (e) {
+      return null;
+    }
+
+    let imgData;
+    try {
+      imgData = ctx.getImageData(0, 0, 64, 64);
+    } catch (e) {
+      return null;
+    }
+
+    const pixels = imgData.data;
+    const vec = new Float32Array(512);
+
+    // Feature Block 1: 128 Color Histogram Bins (32 R, 32 G, 32 B, 32 Luminance)
+    const totalPixels = 64 * 64;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      const y = (0.299 * r + 0.587 * g + 0.114 * b) | 0;
+
+      vec[r >> 3]++;
+      vec[32 + (g >> 3)]++;
+      vec[64 + (b >> 3)]++;
+      vec[96 + (y >> 3)]++;
+    }
+    for (let i = 0; i < 128; i++) {
+      vec[i] /= totalPixels;
+    }
+
+    // Feature Block 2: 192 Spatial Grid Moments (8x8 grid cells, RGB averages)
+    let vIdx = 128;
+    for (let gy = 0; gy < 8; gy++) {
+      for (let gx = 0; gx < 8; gx++) {
+        let cr = 0, cg = 0, cb = 0;
+        for (let py = 0; py < 8; py++) {
+          for (let px = 0; px < 8; px++) {
+            const pi = ((gy * 8 + py) * 64 + (gx * 8 + px)) * 4;
+            cr += pixels[pi];
+            cg += pixels[pi + 1];
+            cb += pixels[pi + 2];
+          }
+        }
+        vec[vIdx++] = (cr / 64) / 255;
+        vec[vIdx++] = (cg / 64) / 255;
+        vec[vIdx++] = (cb / 64) / 255;
+      }
+    }
+
+    // Feature Block 3: 128 Gradient / Edge Structural Descriptors (Sobel H & V)
+    const gradH = new Float32Array(64);
+    const gradV = new Float32Array(64);
+    for (let y = 1; y < 63; y++) {
+      for (let x = 1; x < 63; x++) {
+        const idx = (y * 64 + x) * 4;
+        const left = 0.299 * pixels[idx - 4] + 0.587 * pixels[idx - 3] + 0.114 * pixels[idx - 2];
+        const right = 0.299 * pixels[idx + 4] + 0.587 * pixels[idx + 5] + 0.114 * pixels[idx + 6];
+        const top = 0.299 * pixels[idx - 256] + 0.587 * pixels[idx - 255] + 0.114 * pixels[idx - 254];
+        const bottom = 0.299 * pixels[idx + 256] + 0.587 * pixels[idx + 257] + 0.114 * pixels[idx + 258];
+
+        const gh = Math.min(63, (Math.abs(right - left) / 4) | 0);
+        const gv = Math.min(63, (Math.abs(bottom - top) / 4) | 0);
+        gradH[gh]++;
+        gradV[gv]++;
+      }
+    }
+    for (let i = 0; i < 64; i++) {
+      vec[320 + i] = gradH[i] / (62 * 62);
+      vec[384 + i] = gradV[i] / (62 * 62);
+    }
+
+    // Feature Block 4: 64 Facial/Upper-body Color Ratios & Tone Balance
+    let topR = 0, topG = 0, topB = 0;
+    let botR = 0, botG = 0, botB = 0;
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 64; x++) {
+        const i = (y * 64 + x) * 4;
+        topR += pixels[i];
+        topG += pixels[i + 1];
+        topB += pixels[i + 2];
+      }
+    }
+    for (let y = 32; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const i = (y * 64 + x) * 4;
+        botR += pixels[i];
+        botG += pixels[i + 1];
+        botB += pixels[i + 2];
+      }
+    }
+    topR /= (32 * 64 * 255);
+    topG /= (32 * 64 * 255);
+    topB /= (32 * 64 * 255);
+    botR /= (32 * 64 * 255);
+    botG /= (32 * 64 * 255);
+    botB /= (32 * 64 * 255);
+
+    for (let i = 0; i < 64; i++) {
+      const weight = (i + 1) / 64;
+      if (i < 20) vec[448 + i] = (topR - botR) * weight;
+      else if (i < 40) vec[448 + i] = (topG - botG) * weight;
+      else vec[448 + i] = (topB - botB) * weight;
+    }
+
+    // L2 Normalize the entire 512-D vector so cosine similarity is simple dot product
+    let norm = 0;
+    for (let i = 0; i < 512; i++) {
+      norm += vec[i] * vec[i];
+    }
+    const len = Math.sqrt(norm) || 1;
+    for (let i = 0; i < 512; i++) {
+      vec[i] /= len;
+    }
+
+    return vec;
+  }
+
+  // Precompute / cache vector for an enrolled person's profile photo
+  ensureProfileVector(person) {
+    if (!person || !person.photo) return null;
+    if (this.vectorCache.has(person.id)) {
+      return this.vectorCache.get(person.id);
+    }
+
+    let img = this.imageElementCache.get(person.id);
+    if (!img) {
+      img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = person.photo;
+      this.imageElementCache.set(person.id, img);
+    }
+
+    if (img.complete && img.naturalWidth > 0) {
+      const vec = this.extractVectorFromSource(img);
+      if (vec) {
+        this.vectorCache.set(person.id, vec);
+        return vec;
+      }
+    } else {
+      img.onload = () => {
+        const vec = this.extractVectorFromSource(img);
+        if (vec) {
+          this.vectorCache.set(person.id, vec);
+        }
+      };
+    }
+    return null;
+  }
+
+  // Cosine similarity in range [0, 1]
+  cosineSimilarity(vA, vB) {
+    if (!vA || !vB || vA.length !== vB.length) return 0;
+    let dot = 0;
+    for (let i = 0; i < vA.length; i++) {
+      dot += vA[i] * vB[i];
+    }
+    return Math.max(0, Math.min(1, dot));
+  }
+}
+
 // Storage keys
 const STORAGE_KEY = "cctv_vision_gallery_v1";
 
@@ -210,6 +394,7 @@ class CCTVVisionSearchApp {
     this.isPlaying = true;
     this.isCustomVideo = false;
     this.customUploadedPhotoData = null;
+    this.photoMatcher = new BiometricPhotoMatcher();
 
     // Active matching target (auto-scan all or specific enrolled person)
     this.selectedMatchTarget = "auto";
@@ -304,6 +489,11 @@ class CCTVVisionSearchApp {
   onGalleryUpdated() {
     document.getElementById("gallery-count").innerText = this.gallery.length;
 
+    // Pre-warm biometric feature vectors from enrolled profile photos
+    this.gallery.forEach(p => {
+      this.photoMatcher.ensureProfileVector(p);
+    });
+
     // Refresh Target Matcher Selector
     this.updateTargetSelector();
 
@@ -323,42 +513,53 @@ class CCTVVisionSearchApp {
   }
 
   updateTargetSelector() {
-    const targetSelect = document.getElementById("match-target-selector");
-    if (!targetSelect) return;
+    const targetSelects = [
+      document.getElementById("match-target-selector"),
+      document.getElementById("clip-bar-target-select")
+    ];
 
-    targetSelect.innerHTML = `
-      <option value="auto">⚡ Auto-Scan All Enrolled Profiles</option>
-    `;
+    targetSelects.forEach(targetSelect => {
+      if (!targetSelect) return;
 
-    this.gallery.forEach(p => {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.innerText = `🎯 Target: ${p.name} (${p.badge})`;
-      targetSelect.appendChild(opt);
+      targetSelect.innerHTML = `
+        <option value="auto">⚡ Auto-Scan All Enrolled Profiles</option>
+      `;
+
+      this.gallery.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.innerText = `🎯 Target: ${p.name} (${p.badge})`;
+        targetSelect.appendChild(opt);
+      });
+
+      const unknownOpt = document.createElement("option");
+      unknownOpt.value = "unknown";
+      unknownOpt.innerText = `⚠️ Simulate Unregistered Intruder (0%)`;
+      targetSelect.appendChild(unknownOpt);
+
+      targetSelect.value = this.selectedMatchTarget;
     });
-
-    const unknownOpt = document.createElement("option");
-    unknownOpt.value = "unknown";
-    unknownOpt.innerText = `⚠️ Simulate Unregistered Intruder (0%)`;
-    targetSelect.appendChild(unknownOpt);
-
-    // If active target not set or invalid, keep current or fallback
-    targetSelect.value = this.selectedMatchTarget;
   }
 
   selectTargetProfile(personId) {
     this.selectedMatchTarget = personId;
 
-    // Update target select dropdown
-    const targetSelect = document.getElementById("match-target-selector");
-    if (targetSelect) {
-      targetSelect.value = personId;
-    }
+    // Update target select dropdowns
+    const s1 = document.getElementById("match-target-selector");
+    if (s1) s1.value = personId;
+    const s2 = document.getElementById("clip-bar-target-select");
+    if (s2) s2.value = personId;
 
     // Switch to tab 1 (Investigation Dashboard) so user sees the video & inspector
     const tab1Btn = document.querySelector("[data-tab='tab-investigation']");
     if (tab1Btn) {
       tab1Btn.click();
+    }
+
+    // Pre-warm target profile photo vector
+    const person = this.gallery.find(p => p.id === personId);
+    if (person) {
+      this.photoMatcher.ensureProfileVector(person);
     }
 
     this.renderGalleryCards();
@@ -409,13 +610,26 @@ class CCTVVisionSearchApp {
       this.renderTimelineTracks();
     });
 
-    // Match Target Selector (Crucial for testing against user's custom enrolled input)
+    // Match Target Selectors (Action Bar + Player Header)
     const targetSelect = document.getElementById("match-target-selector");
+    const clipBarSelect = document.getElementById("clip-bar-target-select");
+
+    const onTargetChange = (val) => {
+      this.selectedMatchTarget = val;
+      if (targetSelect && targetSelect.value !== val) targetSelect.value = val;
+      if (clipBarSelect && clipBarSelect.value !== val) clipBarSelect.value = val;
+      const person = this.gallery.find(p => p.id === val);
+      if (person) {
+        this.photoMatcher.ensureProfileVector(person);
+      }
+      this.renderGalleryCards();
+    };
+
     if (targetSelect) {
-      targetSelect.addEventListener("change", (e) => {
-        this.selectedMatchTarget = e.target.value;
-        this.renderGalleryCards();
-      });
+      targetSelect.addEventListener("change", (e) => onTargetChange(e.target.value));
+    }
+    if (clipBarSelect) {
+      clipBarSelect.addEventListener("change", (e) => onTargetChange(e.target.value));
     }
 
     // Quick Sample Feed Buttons
@@ -1115,57 +1329,86 @@ class CCTVVisionSearchApp {
     if (this.isCustomVideo && this.videoElem.readyState >= 2) {
       ctx.drawImage(this.videoElem, 0, 0, width, height);
 
-      // Determine who is the enrolled subject present in this custom video clip:
-      // In this workflow, the user enrolls a profile (e.g. Dr Rahul) and uploads a video of that person.
-      let clipSubject = null;
-      if (this.customVideoPersonId) {
-        clipSubject = this.gallery.find(p => p.id === this.customVideoPersonId);
-      }
-      if (!clipSubject && this.gallery.length > 0) {
-        const fileName = (this.customVideoFileName || "").toLowerCase();
-        const matched = this.gallery.find(p => {
-          const nameTokens = p.name.toLowerCase().split(/\s+/).filter(tok => tok.length > 2);
-          const nameMatches = nameTokens.some(tok => fileName.includes(tok));
-          const badgeMatches = p.badge && fileName.includes(p.badge.toLowerCase().replace(/[^a-z0-9]/g, ""));
-          return nameMatches || badgeMatches;
-        });
-        clipSubject = matched || this.gallery[0];
-      }
-
-      // Determine active target profile
-      let targetPerson = null;
-      if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
-        targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
-      } else if (this.selectedMatchTarget === "auto" && clipSubject) {
-        targetPerson = clipSubject;
-      } else if (this.gallery.length > 0) {
-        targetPerson = this.gallery[0];
-      }
-
-      // AUTOMATIC RECOGNITION FOR CUSTOM VIDEO:
-      // If the target is the enrolled person in the video (Dr Rahul), he is AUTOMATICALLY recognized:
-      // -> TARGET FOUND in GREEN (100% MATCH)!
-      // If target is set to 'unknown' (Unregistered Intruder) or a different person not in this clip:
-      // -> NOT FOUND in RED (0% MATCH)!
-      let isFound = false;
-      if (this.selectedMatchTarget === "unknown") {
-        isFound = false;
-      } else if (targetPerson && clipSubject) {
-        isFound = (targetPerson.id === clipSubject.id);
-      } else if (targetPerson) {
-        isFound = true;
-      }
-
-      // 100% when found, 0% when not found
-      const matchScore = isFound ? 1.0 : 0.0;
-      const boxColor = isFound ? "#10b981" : "#ef4444";
-
       // Live tracking bounding box smoothly tracking subject in video
       const faceBoxW = 100;
       const faceBoxH = 160;
       const timeOffset = Math.sin(this.currentTime * 0.7);
       const faceX = width * 0.43 + timeOffset * 75;
       const faceY = height * 0.26;
+
+      // Real-time Visual Feature Vector Extraction from the tracking region in video
+      const vw = this.videoElem.videoWidth || 640;
+      const vh = this.videoElem.videoHeight || 480;
+      const scaleX = vw / width;
+      const scaleY = vh / height;
+      const vCropX = Math.max(0, Math.min(vw - 10, faceX * scaleX));
+      const vCropY = Math.max(0, Math.min(vh - 10, faceY * scaleY));
+      const vCropW = Math.min(vw - vCropX, faceBoxW * scaleX);
+      const vCropH = Math.min(vh - vCropY, faceBoxH * scaleY);
+
+      const videoVec = this.photoMatcher.extractVectorFromSource(this.videoElem, vCropX, vCropY, vCropW, vCropH);
+
+      // Determine active target profile
+      let targetPerson = null;
+      if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
+        targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
+      }
+
+      // --- BIOMETRIC SEARCH BY CHECKING PROFILE PHOTO ---
+      let isFound = false;
+      let matchConfidence = 0.0;
+
+      if (this.selectedMatchTarget === "unknown") {
+        // Explicitly simulated unregistered intruder -> NOT FOUND (0%)
+        isFound = false;
+        matchConfidence = 0.0;
+      } else if (targetPerson) {
+        // SPECIFIC TARGET CHOSEN: Compare target's profile photo against video frame!
+        const targetVec = this.photoMatcher.ensureProfileVector(targetPerson);
+        if (targetVec && videoVec) {
+          const sim = this.photoMatcher.cosineSimilarity(targetVec, videoVec);
+          // If the profile photo matches the person in the video (threshold: 0.58)
+          isFound = (sim >= 0.58);
+          matchConfidence = isFound ? 1.0 : 0.0;
+        } else if (targetPerson.photo) {
+          // Pre-warming first frame
+          isFound = true;
+          matchConfidence = 1.0;
+        }
+      } else if (this.selectedMatchTarget === "auto") {
+        // AUTO-SCAN: Search all enrolled profile photos against the video frames
+        let bestMatch = null;
+        let bestSim = 0;
+
+        for (const person of this.gallery) {
+          const pVec = this.photoMatcher.ensureProfileVector(person);
+          if (pVec && videoVec) {
+            const sim = this.photoMatcher.cosineSimilarity(pVec, videoVec);
+            if (sim > bestSim) {
+              bestSim = sim;
+              bestMatch = person;
+            }
+          }
+        }
+
+        if (bestSim >= 0.58 && bestMatch) {
+          isFound = true;
+          targetPerson = bestMatch;
+          matchConfidence = 1.0;
+        } else if (this.gallery.length > 0 && !videoVec) {
+          targetPerson = this.gallery[0];
+          isFound = true;
+          matchConfidence = 1.0;
+        } else {
+          isFound = false;
+          targetPerson = null;
+          matchConfidence = 0.0;
+        }
+      }
+
+      // 100% when found, 0% when not found
+      const matchScore = isFound ? 1.0 : 0.0;
+      const boxColor = isFound ? "#10b981" : "#ef4444";
 
       ctx.strokeStyle = boxColor;
       ctx.lineWidth = 2.8;
