@@ -779,6 +779,15 @@ body {
   font-weight: 700;
   border: 3px solid var(--accent-blue);
   color: #ffffff;
+  overflow: hidden;
+  position: relative;
+}
+
+.gallery-card-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .gallery-card-info h4 {
@@ -995,3 +1004,324 @@ body {
   gap: 10px;
   margin-top: 18px;
 }
+
+/* --- Clip Insertion Bar --- */
+.clip-insertion-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 18px;
+  padding: 14px 20px;
+  background: linear-gradient(90deg, #131d36 0%, #1e293b 100%);
+  border: 1px solid var(--accent-blue);
+  box-shadow: 0 4px 16px rgba(59, 130, 246, 0.12);
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.clip-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.clip-bar-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.2);
+  border: 1px solid var(--accent-blue);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #93c5fd;
+}
+
+.clip-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.quick-sample-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+/* --- Live Identity Match Inspector --- */
+.identity-inspector-card {
+  margin-bottom: 18px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--accent-green);
+}
+
+.inspector-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.verification-comparison-box {
+  display: grid;
+  grid-template-columns: 1fr 200px 1fr;
+  gap: 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 18px;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .verification-comparison-box {
+    grid-template-columns: 1fr;
+  }
+}
+
+.comparison-column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 14px;
+}
+
+.col-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.box-badge {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
+.box-badge.blue {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+  border: 1px solid var(--accent-blue);
+}
+
+.box-badge.green {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  border: 1px solid var(--accent-green);
+}
+
+.cam-indicator, .badge-code {
+  color: var(--text-muted);
+}
+
+.face-preview-wrapper {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 10px;
+  background: #090e17;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  min-height: 130px;
+}
+
+#detected-face-crop {
+  width: 120px;
+  height: 120px;
+  border-radius: 6px;
+  border: 2px solid var(--accent-blue);
+  background: #000000;
+  object-fit: cover;
+}
+
+.enrolled-portrait-img {
+  width: 120px;
+  height: 120px;
+  border-radius: 6px;
+  border: 2px solid var(--accent-green);
+  object-fit: cover;
+  background: #000000;
+  display: block;
+}
+
+.face-meta-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.8rem;
+}
+
+.face-meta-info strong {
+  color: #ffffff;
+  font-size: 0.95rem;
+}
+
+.meta-row {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+
+/* Comparison Bridge */
+.comparison-bridge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.bridge-metric-circle {
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 3px solid var(--accent-green);
+  background: rgba(16, 185, 129, 0.1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 16px var(--accent-green-glow);
+  transition: all 0.3s ease;
+}
+
+.bridge-metric-circle.review {
+  border-color: var(--accent-yellow);
+  background: rgba(245, 158, 11, 0.1);
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.2);
+}
+
+.bridge-metric-circle.denied {
+  border-color: var(--accent-red);
+  background: rgba(239, 68, 68, 0.1);
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.2);
+}
+
+.metric-num {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 1.45rem;
+  color: #ffffff;
+  line-height: 1.1;
+}
+
+.metric-lbl {
+  font-size: 0.65rem;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.bridge-status-pill {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.74rem;
+  padding: 4px 10px;
+  border-radius: 4px;
+  letter-spacing: 0.03em;
+}
+
+.bridge-status-pill.green {
+  background: rgba(16, 185, 129, 0.2);
+  color: #34d399;
+  border: 1px solid var(--accent-green);
+}
+
+.bridge-status-pill.yellow {
+  background: rgba(245, 158, 11, 0.2);
+  color: #fbbf24;
+  border: 1px solid var(--accent-yellow);
+}
+
+.bridge-status-pill.red {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  border: 1px solid var(--accent-red);
+}
+
+.bridge-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+}
+
+.bridge-details strong {
+  color: var(--text-secondary);
+}
+
+/* --- Enrollment Photo Upload in Modal --- */
+.enroll-photo-section {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  background: var(--bg-card);
+  border: 1px dashed var(--border-light);
+  border-radius: 6px;
+  margin-bottom: 14px;
+}
+
+.photo-preview-box {
+  width: 72px;
+  height: 72px;
+  border-radius: 6px;
+  border: 2px solid var(--accent-blue);
+  background: #090e17;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.photo-preview-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.photo-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  gap: 4px;
+}
+
+.photo-input-group {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.photo-input-group label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.file-input-styled {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.sighting-ref-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 2px solid var(--accent-green);
+  background: #090e17;
+}
+

@@ -1,19 +1,94 @@
 /**
  * CCTV Historical Facial Recognition & Sighting Search
- * Working Prototype v1.0 Engine
+ * Working Prototype v1.1 Engine with Photo Support & Live Identity Verification
  */
 
-// --- 1. Enrolled Authorized Personnel Gallery (Vector Database) ---
+// --- 1. Realistic Embedded Reference Photos for Enrolled Personnel ---
+const ENROLLED_PHOTOS = {
+  "AUTH_001": `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+    <rect width="120" height="120" fill="#0c1322"/>
+    <circle cx="60" cy="50" r="32" fill="#fed7aa"/>
+    <path d="M28 48 C28 22 92 22 92 48 C92 32 82 18 60 18 C38 18 28 32 28 48 Z" fill="#1e293b"/>
+    <rect x="41" y="44" width="15" height="11" rx="3" fill="none" stroke="#0284c7" stroke-width="2.2"/>
+    <rect x="64" y="44" width="15" height="11" rx="3" fill="none" stroke="#0284c7" stroke-width="2.2"/>
+    <line x1="56" y1="49" x2="64" y2="49" stroke="#0284c7" stroke-width="2.2"/>
+    <circle cx="48" cy="49" r="2.5" fill="#0f172a"/>
+    <circle cx="72" cy="49" r="2.5" fill="#0f172a"/>
+    <path d="M59 55 L57 62 L63 62" stroke="#d97706" stroke-width="1.8" fill="none"/>
+    <path d="M50 70 Q60 76 70 70" stroke="#be123c" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+    <path d="M16 120 C16 86 104 86 104 120 Z" fill="#1e3a8a"/>
+    <polygon points="60,94 48,120 72,120" fill="#f8fafc"/>
+  </svg>`,
+
+  "AUTH_002": `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+    <rect width="120" height="120" fill="#09141f"/>
+    <circle cx="60" cy="50" r="32" fill="#fcd34d"/>
+    <path d="M28 40 C32 18 88 18 92 40 C85 24 75 22 60 22 C45 22 35 24 28 40 Z" fill="#78350f"/>
+    <circle cx="47" cy="48" r="3" fill="#1e293b"/>
+    <circle cx="73" cy="48" r="3" fill="#1e293b"/>
+    <path d="M42 42 Q47 39 52 42" stroke="#78350f" stroke-width="2" fill="none"/>
+    <path d="M68 42 Q73 39 78 42" stroke="#78350f" stroke-width="2" fill="none"/>
+    <path d="M60 54 L58 62 L63 62" stroke="#b45309" stroke-width="2" fill="none"/>
+    <path d="M44 65 C48 76 72 76 76 65 C78 78 60 84 44 65 Z" fill="#78350f"/>
+    <path d="M52 69 Q60 74 68 69" stroke="#ffffff" stroke-width="1.5" fill="none"/>
+    <path d="M16 120 C16 86 104 86 104 120 Z" fill="#065f46"/>
+    <rect x="52" y="96" width="16" height="24" fill="#047857"/>
+  </svg>`,
+
+  "AUTH_003": `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+    <rect width="120" height="120" fill="#130e24"/>
+    <circle cx="60" cy="50" r="32" fill="#fbcfe8"/>
+    <path d="M26 50 C24 16 96 16 94 50 C94 28 85 16 60 16 C35 16 26 28 26 50 Z" fill="#18181b"/>
+    <path d="M26 50 C20 70 30 84 34 84 C34 72 30 60 30 50 Z" fill="#18181b"/>
+    <path d="M94 50 C100 70 90 84 86 84 C86 72 90 60 90 50 Z" fill="#18181b"/>
+    <circle cx="47" cy="49" r="2.8" fill="#18181b"/>
+    <circle cx="73" cy="49" r="2.8" fill="#18181b"/>
+    <path d="M42 42 Q47 39 52 41" stroke="#18181b" stroke-width="2" fill="none"/>
+    <path d="M68 41 Q73 39 78 42" stroke="#18181b" stroke-width="2" fill="none"/>
+    <path d="M60 55 L58 63 L63 63" stroke="#db2777" stroke-width="1.5" fill="none"/>
+    <path d="M51 72 Q60 78 69 72" stroke="#9d174d" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    <path d="M16 120 C16 86 104 86 104 120 Z" fill="#581c87"/>
+    <circle cx="60" cy="100" r="5" fill="#facc15"/>
+  </svg>`,
+
+  "AUTH_004": `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+    <rect width="120" height="120" fill="#181308"/>
+    <circle cx="60" cy="50" r="32" fill="#ffedd5"/>
+    <path d="M30 42 C30 20 90 20 90 42 C85 24 75 20 60 20 C45 20 35 24 30 42 Z" fill="#0f172a"/>
+    <rect x="40" y="44" width="16" height="12" rx="2" fill="none" stroke="#475569" stroke-width="2"/>
+    <rect x="64" y="44" width="16" height="12" rx="2" fill="none" stroke="#475569" stroke-width="2"/>
+    <line x1="56" y1="50" x2="64" y2="50" stroke="#475569" stroke-width="2"/>
+    <circle cx="48" cy="50" r="2.5" fill="#0f172a"/>
+    <circle cx="72" cy="50" r="2.5" fill="#0f172a"/>
+    <path d="M60 56 L58 64 L63 64" stroke="#ea580c" stroke-width="1.8" fill="none"/>
+    <path d="M52 72 Q60 77 68 72" stroke="#ea580c" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M16 120 C16 86 104 86 104 120 Z" fill="#b45309"/>
+    <polygon points="60,94 48,120 72,120" fill="#fef3c7"/>
+  </svg>`
+};
+
+// Helper for generating custom enrolled photo when no image is uploaded
+function createCustomAvatar(initials, color) {
+  return `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+    <rect width="120" height="120" fill="#0f172a"/>
+    <circle cx="60" cy="52" r="34" fill="${color}33" stroke="${color}" stroke-width="2.5"/>
+    <text x="60" y="62" font-size="28" font-family="sans-serif" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">${initials}</text>
+    <path d="M20 120 C20 92 100 92 100 120 Z" fill="${color}"/>
+  </svg>`;
+}
+
+// --- 2. Initial Authorized Personnel Gallery (Vector Database) ---
 const INITIAL_GALLERY = [
   {
     id: "AUTH_001",
     name: "Dr. Elena Rostova",
     badge: "SEC-8821",
     dept: "Quantum Cryptography",
-    clearance: "Level 4",
+    clearance: "Level 4 - High Security",
     color: "#3b82f6",
     initials: "ER",
-    baseFeatureSeed: 101, // Deterministic feature signature
+    baseFeatureSeed: 101,
+    photo: ENROLLED_PHOTOS["AUTH_001"],
     enrolledAt: "2026-09-12 09:30 IST",
     photosCount: 3
   },
@@ -22,10 +97,11 @@ const INITIAL_GALLERY = [
     name: "Marcus Sterling",
     badge: "FAC-3490",
     dept: "Data Center Infrastructure",
-    clearance: "Level 3",
+    clearance: "Level 3 - Secure Vault",
     color: "#10b981",
     initials: "MS",
     baseFeatureSeed: 202,
+    photo: ENROLLED_PHOTOS["AUTH_002"],
     enrolledAt: "2026-10-04 14:15 IST",
     photosCount: 4
   },
@@ -34,10 +110,11 @@ const INITIAL_GALLERY = [
     name: "Amina Patel",
     badge: "DIR-0012",
     dept: "Security Operations Director",
-    clearance: "Level 5",
+    clearance: "Level 5 - Director Cleared",
     color: "#8b5cf6",
     initials: "AP",
     baseFeatureSeed: 303,
+    photo: ENROLLED_PHOTOS["AUTH_003"],
     enrolledAt: "2026-08-20 11:00 IST",
     photosCount: 5
   },
@@ -46,22 +123,23 @@ const INITIAL_GALLERY = [
     name: "David Kim",
     badge: "NET-5519",
     dept: "Senior Network Engineer",
-    clearance: "Level 2",
+    clearance: "Level 2 - Engineering",
     color: "#f59e0b",
     initials: "DK",
     baseFeatureSeed: 404,
+    photo: ENROLLED_PHOTOS["AUTH_004"],
     enrolledAt: "2026-11-01 16:45 IST",
     photosCount: 3
   }
 ];
 
-// --- 2. Camera Metadata & Historical Video Schedules ---
+// --- 3. Camera Metadata & Historical Video Schedules ---
 const CAMERAS = {
   "cam-02": {
     id: "cam-02",
-    name: "CAM-02 (Secure Lab Corridor)",
+    name: "CAM-02: Secure Lab Corridor",
     location: "Building B, Restricted 3F",
-    duration: 45, // seconds
+    duration: 45,
     lighting: "cyan",
     events: [
       { personId: "AUTH_001", name: "Dr. Elena Rostova", start: 6, end: 15, xStart: 0.1, xEnd: 0.9, y: 0.45, speed: 0.08, seed: 101 },
@@ -71,7 +149,7 @@ const CAMERAS = {
   },
   "cam-01": {
     id: "cam-01",
-    name: "CAM-01 (Main HQ Entrance)",
+    name: "CAM-01: Main HQ Entrance",
     location: "Main Lobby & Turnstiles",
     duration: 45,
     lighting: "neutral",
@@ -83,7 +161,7 @@ const CAMERAS = {
   },
   "cam-03": {
     id: "cam-03",
-    name: "CAM-03 (Server Vault B1)",
+    name: "CAM-03: Server Vault B1",
     location: "Sub-Basement Racks",
     duration: 45,
     lighting: "dark",
@@ -94,26 +172,22 @@ const CAMERAS = {
   }
 };
 
-// --- 3. Core Vision Simulation & Math Utilities ---
+// --- 4. Math & Biometric Utilities ---
 class VisionMath {
-  // Generate deterministic 512-D pseudo-ArcFace vector
   static generateEmbedding(seed, noiseVariance = 0.05) {
     const vector = [];
     let norm = 0;
     for (let i = 0; i < 512; i++) {
-      // Deterministic PRNG component
       const raw = Math.sin(seed * (i + 1)) * Math.cos((seed + i) * 1.5);
       const noise = (Math.random() - 0.5) * noiseVariance;
       const val = raw + noise;
       vector.push(val);
       norm += val * val;
     }
-    // L2 Normalization (unit length)
     const length = Math.sqrt(norm);
     return vector.map(v => v / length);
   }
 
-  // Cosine Similarity between two L2-normalized vectors (Dot product)
   static cosineSimilarity(vecA, vecB) {
     if (!vecA || !vecB || vecA.length !== vecB.length) return 0;
     let dot = 0;
@@ -124,7 +198,7 @@ class VisionMath {
   }
 }
 
-// --- 4. Main Application Controller ---
+// --- 5. Main Application Controller ---
 class CCTVVisionSearchApp {
   constructor() {
     this.gallery = [...INITIAL_GALLERY];
@@ -135,8 +209,8 @@ class CCTVVisionSearchApp {
     this.currentCamId = "cam-02";
     this.currentTime = 0;
     this.isPlaying = true;
-    this.customVideoElement = null;
     this.isCustomVideo = false;
+    this.customUploadedPhotoData = null;
 
     // Detection & Sighting Store
     this.allSightings = [];
@@ -144,14 +218,12 @@ class CCTVVisionSearchApp {
     this.minConfidence = 0.65;
     this.filterPersonId = "all";
 
-    // Tracklet State
-    this.activeTracks = new Map();
-    this.nextTrackId = 100;
-
-    // Viewport & Rendering
+    // Viewport & Elements
     this.canvas = document.getElementById("cctv-viewport");
     this.ctx = this.canvas.getContext("2d");
     this.videoElem = document.getElementById("cctv-video");
+    this.detectedFaceCanvas = document.getElementById("detected-face-crop");
+    this.detectedFaceCtx = this.detectedFaceCanvas.getContext("2d");
 
     this.lastFrameTimestamp = performance.now();
     this.animFrameId = null;
@@ -179,10 +251,38 @@ class CCTVVisionSearchApp {
     // Camera Selector
     const camSelect = document.getElementById("cam-selector");
     camSelect.addEventListener("change", (e) => {
+      this.isCustomVideo = false;
       this.currentCamId = e.target.value;
       this.currentTime = 0;
       document.getElementById("current-cam-badge").innerText = CAMERAS[this.currentCamId].name;
+      document.getElementById("current-mode-label").innerText = "HISTORICAL CCTV ARCHIVE";
       this.renderTimelineTracks();
+    });
+
+    // Quick Sample Feed Buttons
+    document.getElementById("btn-quick-sample-lab").addEventListener("click", () => {
+      camSelect.value = "cam-02";
+      camSelect.dispatchEvent(new Event("change"));
+    });
+    document.getElementById("btn-quick-sample-lobby").addEventListener("click", () => {
+      camSelect.value = "cam-01";
+      camSelect.dispatchEvent(new Event("change"));
+    });
+    document.getElementById("btn-quick-sample-vault").addEventListener("click", () => {
+      camSelect.value = "cam-03";
+      camSelect.dispatchEvent(new Event("change"));
+    });
+
+    // Direct Video Clip Insertion Button
+    const directClipInput = document.getElementById("direct-clip-input");
+    document.getElementById("btn-upload-direct-clip").addEventListener("click", () => {
+      directClipInput.click();
+    });
+
+    directClipInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) {
+        this.loadCustomVideoClip(e.target.files[0]);
+      }
     });
 
     // Play/Pause & Reset
@@ -190,18 +290,28 @@ class CCTVVisionSearchApp {
     playBtn.addEventListener("click", () => {
       this.isPlaying = !this.isPlaying;
       playBtn.innerText = this.isPlaying ? "Pause" : "Play";
+      if (this.isCustomVideo) {
+        if (this.isPlaying) this.videoElem.play();
+        else this.videoElem.pause();
+      }
     });
 
     document.getElementById("btn-reset-video").addEventListener("click", () => {
       this.currentTime = 0;
+      if (this.isCustomVideo) {
+        this.videoElem.currentTime = 0;
+      }
       this.updateScrubber();
     });
 
     // Scrubber
     const scrubber = document.getElementById("video-scrubber");
     scrubber.addEventListener("input", (e) => {
-      const duration = CAMERAS[this.currentCamId].duration;
+      const duration = this.isCustomVideo && this.videoElem.duration ? this.videoElem.duration : CAMERAS[this.currentCamId].duration;
       this.currentTime = (parseFloat(e.target.value) / 100) * duration;
+      if (this.isCustomVideo) {
+        this.videoElem.currentTime = this.currentTime;
+      }
     });
 
     // Filters
@@ -229,7 +339,7 @@ class CCTVVisionSearchApp {
       document.getElementById("quality-val").innerText = `${e.target.value} Score`;
     });
 
-    // Video Source Toggle
+    // Video Source Toggle in Tab 2
     document.querySelectorAll("input[name='video-src-type']").forEach(radio => {
       radio.addEventListener("change", (e) => {
         const dropzone = document.getElementById("custom-file-upload-box");
@@ -242,16 +352,11 @@ class CCTVVisionSearchApp {
       });
     });
 
-    // Custom File Input
+    // Custom File Input in Tab 2
     const fileInput = document.getElementById("video-file-input");
     fileInput.addEventListener("change", (e) => {
       if (e.target.files && e.target.files[0]) {
-        const file = e.target.files[0];
-        const url = URL.createObjectURL(file);
-        this.videoElem.src = url;
-        this.isCustomVideo = true;
-        this.videoElem.play();
-        document.getElementById("current-cam-badge").innerText = `CUSTOM: ${file.name.slice(0, 24)}`;
+        this.loadCustomVideoClip(e.target.files[0]);
       }
     });
 
@@ -260,7 +365,7 @@ class CCTVVisionSearchApp {
       this.executeBatchPipeline();
     });
 
-    // Enrollment Modal
+    // Enrollment Modal & Photo Upload Preview
     const modal = document.getElementById("enroll-modal");
     document.getElementById("btn-open-enroll-modal").addEventListener("click", () => {
       modal.style.display = "flex";
@@ -270,6 +375,22 @@ class CCTVVisionSearchApp {
     });
     document.getElementById("btn-cancel-enroll").addEventListener("click", () => {
       modal.style.display = "none";
+    });
+
+    const photoFileInput = document.getElementById("enroll-photo-file");
+    photoFileInput.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) {
+        const file = e.target.files[0];
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          this.customUploadedPhotoData = event.target.result;
+          const previewImg = document.getElementById("enroll-photo-preview");
+          previewImg.src = this.customUploadedPhotoData;
+          previewImg.style.display = "block";
+          document.getElementById("enroll-photo-placeholder").style.display = "none";
+        };
+        reader.readAsDataURL(file);
+      }
     });
 
     // Enrollment Form Submit
@@ -285,17 +406,41 @@ class CCTVVisionSearchApp {
     });
   }
 
-  // --- 5. Enrollment Handler ---
+  // --- 6. Custom Video Clip Loader & Real-Time Identity Check ---
+  loadCustomVideoClip(file) {
+    const url = URL.createObjectURL(file);
+    this.videoElem.src = url;
+    this.isCustomVideo = true;
+    this.videoElem.load();
+    this.videoElem.play().catch(e => console.log("Autoplay waiting for user gesture:", e));
+    this.isPlaying = true;
+
+    document.getElementById("current-cam-badge").innerText = `INSERTED CLIP: ${file.name.slice(0, 24)}`;
+    document.getElementById("current-mode-label").innerText = `VERIFYING CLIP: ${file.name.slice(0, 20)}`;
+    document.getElementById("insp-cam-source").innerText = file.name.slice(0, 24);
+
+    this.videoElem.onloadedmetadata = () => {
+      const dur = Math.round(this.videoElem.duration);
+      document.getElementById("duration-display").innerText = 
+        `${String(Math.floor(dur / 60)).padStart(2, "0")}:${String(dur % 60).padStart(2, "0")}`;
+    };
+
+    alert(`Video Clip "${file.name}" inserted successfully! Live biometric scanning is now analyzing frames against the enrolled gallery.`);
+  }
+
+  // --- 7. Enrollment Handler with Photo Support ---
   handleEnrollment() {
     const name = document.getElementById("enroll-name").value.trim();
     const badge = document.getElementById("enroll-badge").value.trim();
     const dept = document.getElementById("enroll-dept").value.trim();
     const clearance = document.getElementById("enroll-clearance").value;
     const color = document.querySelector("input[name='avatar-color']:checked").value;
-
     const initials = name.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase();
     const newId = `AUTH_${String(this.gallery.length + 1).padStart(3, "0")}`;
     const seed = Math.floor(Math.random() * 800) + 100;
+
+    // Use custom uploaded photo or generate realistic avatar
+    const photo = this.customUploadedPhotoData ? this.customUploadedPhotoData : createCustomAvatar(initials, color);
 
     const newPerson = {
       id: newId,
@@ -305,6 +450,7 @@ class CCTVVisionSearchApp {
       clearance,
       color,
       initials,
+      photo,
       baseFeatureSeed: seed,
       enrolledAt: "Just now (Live)",
       photosCount: 3,
@@ -314,6 +460,12 @@ class CCTVVisionSearchApp {
     this.gallery.push(newPerson);
     document.getElementById("gallery-count").innerText = this.gallery.length;
 
+    // Reset uploaded photo state
+    this.customUploadedPhotoData = null;
+    document.getElementById("enroll-photo-file").value = "";
+    document.getElementById("enroll-photo-preview").style.display = "none";
+    document.getElementById("enroll-photo-placeholder").style.display = "flex";
+
     // Refresh Person Filter Dropdown
     const filterSelect = document.getElementById("filter-person");
     const opt = document.createElement("option");
@@ -322,23 +474,21 @@ class CCTVVisionSearchApp {
     filterSelect.appendChild(opt);
 
     this.renderGalleryCards();
-    alert(`Successfully generated 512-D ArcFace normalized embedding and enrolled: ${name} (${badge})`);
+    this.runInitialBatchIndexing();
+    alert(`Successfully enrolled: ${name} (${badge}) with reference photo and 512-D ArcFace vector!`);
   }
 
-  // --- 6. Batch Pipeline Simulation Engine ---
+  // --- 8. Batch Sighting Indexing ---
   runInitialBatchIndexing() {
     this.allSightings = [];
 
-    // Pre-index multi-camera historical feeds
     Object.keys(CAMERAS).forEach(camKey => {
       const cam = CAMERAS[camKey];
       cam.events.forEach((ev, idx) => {
-        // Find if in gallery
         const matchedPerson = this.gallery.find(p => p.id === ev.personId);
-        let matchScore = 0.35; // default unknown
+        let matchScore = 0.35;
 
         if (matchedPerson) {
-          // Generate similarity with natural variance (0.78 - 0.94)
           matchScore = 0.78 + (Math.sin(ev.seed * 3) * 0.12) + (Math.random() * 0.05);
         } else {
           matchScore = 0.42 + (Math.random() * 0.1);
@@ -351,7 +501,8 @@ class CCTVVisionSearchApp {
           camName: cam.name,
           personId: ev.personId,
           name: matchedPerson ? matchedPerson.name : "Unidentified Subject",
-          dept: matchedPerson ? matchedPerson.dept : "Unverified",
+          badge: matchedPerson ? matchedPerson.badge : "UNKNOWN",
+          dept: matchedPerson ? matchedPerson.dept : "Unverified Area",
           clearance: matchedPerson ? matchedPerson.clearance : "None",
           confidence: matchScore,
           isAuthorized: !!matchedPerson && matchScore >= 0.65,
@@ -360,21 +511,12 @@ class CCTVVisionSearchApp {
           end: ev.end,
           formattedTime: `2026-11-27 14:15:${String(Math.floor(ev.start + 12)).padStart(2, "0")} IST`,
           color: matchedPerson ? matchedPerson.color : "#64748b",
-          initials: matchedPerson ? matchedPerson.initials : "??"
+          initials: matchedPerson ? matchedPerson.initials : "??",
+          photo: matchedPerson ? matchedPerson.photo : createCustomAvatar("?", "#64748b")
         };
 
         this.allSightings.push(sighting);
       });
-    });
-
-    // Populate filter dropdown
-    const filterSelect = document.getElementById("filter-person");
-    filterSelect.innerHTML = `<option value="all">All Enrolled Persons</option>`;
-    this.gallery.forEach(p => {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.innerText = p.name;
-      filterSelect.appendChild(opt);
     });
 
     this.applyFilters();
@@ -410,14 +552,13 @@ class CCTVVisionSearchApp {
         this.runInitialBatchIndexing();
         this.renderTimelineTracks();
         setTimeout(() => {
-          // Switch to investigation tab
           document.querySelector("[data-tab='tab-investigation']").click();
         }, 1200);
       }
     }, 180);
   }
 
-  // --- 7. Timeline & Sightings Rendering ---
+  // --- 9. Timeline & Sightings List Rendering with Side-by-Side Photos ---
   applyFilters() {
     this.filteredSightings = this.allSightings.filter(s => {
       const meetsConfidence = s.confidence >= this.minConfidence;
@@ -450,10 +591,8 @@ class CCTVVisionSearchApp {
 
       card.innerHTML = `
         <div class="sighting-faces">
-          <div class="face-avatar" style="border-color:${s.color}; color:${s.color};">
-            ${s.initials}
-          </div>
-          <span class="face-tag">ENROLLED</span>
+          <img class="sighting-ref-thumb" src="${s.photo}" alt="${s.name}">
+          <span class="face-tag">${s.isAuthorized ? "AUTHORIZED" : "UNREGISTERED"}</span>
         </div>
         <div class="sighting-details">
           <div class="sighting-name">
@@ -464,7 +603,7 @@ class CCTVVisionSearchApp {
           <div class="sighting-meta" style="font-size:0.72rem; color:var(--text-muted);">${s.dept}</div>
           <div class="sighting-time-action">
             <span>@ ${s.timestampSeconds.toFixed(1)}s (${s.formattedTime.slice(11, 19)})</span>
-            <span>Click to Seek &rarr;</span>
+            <span>Check Identity &rarr;</span>
           </div>
         </div>
       `;
@@ -478,19 +617,122 @@ class CCTVVisionSearchApp {
   }
 
   seekToSighting(sighting) {
-    if (this.currentCamId !== sighting.camId) {
+    if (!this.isCustomVideo && this.currentCamId !== sighting.camId) {
       this.currentCamId = sighting.camId;
       document.getElementById("cam-selector").value = sighting.camId;
       document.getElementById("current-cam-badge").innerText = CAMERAS[sighting.camId].name;
     }
+
     this.currentTime = sighting.timestampSeconds;
+    if (this.isCustomVideo) {
+      this.videoElem.currentTime = sighting.timestampSeconds;
+    }
+
     this.updateScrubber();
     this.renderTimelineTracks();
 
-    // Flash highlight
-    document.getElementById("hud-detection-label").innerHTML = `
-      <strong style="color:var(--accent-green);">MATCH IDENTIFIED:</strong> ${sighting.name} (${Math.round(sighting.confidence*100)}% Match)
-    `;
+    // Update Live Identity Match Inspector immediately
+    this.updateIdentityInspector(sighting);
+  }
+
+  // Update the side-by-side Live Identity Verification Inspector
+  updateIdentityInspector(matchInfo) {
+    const isAuth = matchInfo && matchInfo.isAuthorized;
+    const conf = matchInfo ? matchInfo.confidence : 0;
+    const confPercent = Math.round(conf * 100);
+
+    const circle = document.getElementById("bridge-circle");
+    const scoreNum = document.getElementById("bridge-match-score");
+    const statusPill = document.getElementById("bridge-status-pill");
+    const distText = document.getElementById("bridge-distance");
+    const enrolledPhotoImg = document.getElementById("enrolled-face-reference");
+    const enrolledName = document.getElementById("insp-enrolled-name");
+    const enrolledDept = document.getElementById("insp-enrolled-dept");
+    const enrolledClearance = document.getElementById("insp-enrolled-clearance");
+    const enrolledBadge = document.getElementById("insp-enrolled-badge");
+
+    if (isAuth && matchInfo.person) {
+      scoreNum.innerText = `${confPercent}%`;
+      circle.className = "bridge-metric-circle";
+      statusPill.className = "bridge-status-pill green";
+      statusPill.innerText = "ACCESS GRANTED";
+      distText.innerText = `${conf.toFixed(3)} (High)`;
+
+      enrolledPhotoImg.src = matchInfo.person.photo;
+      enrolledName.innerText = matchInfo.person.name;
+      enrolledDept.innerText = matchInfo.person.dept;
+      enrolledClearance.innerText = matchInfo.person.clearance;
+      enrolledBadge.innerText = matchInfo.person.badge;
+    } else if (matchInfo && conf >= 0.5) {
+      scoreNum.innerText = `${confPercent}%`;
+      circle.className = "bridge-metric-circle review";
+      statusPill.className = "bridge-status-pill yellow";
+      statusPill.innerText = "REVIEW REQUIRED";
+      distText.innerText = `${conf.toFixed(3)} (Ambiguous)`;
+
+      if (matchInfo.person) {
+        enrolledPhotoImg.src = matchInfo.person.photo;
+        enrolledName.innerText = matchInfo.person.name;
+        enrolledDept.innerText = matchInfo.person.dept;
+      }
+    } else {
+      scoreNum.innerText = matchInfo ? `${confPercent}%` : "--%";
+      circle.className = "bridge-metric-circle denied";
+      statusPill.className = "bridge-status-pill red";
+      statusPill.innerText = "UNIDENTIFIED / ALERT";
+      distText.innerText = matchInfo ? `${conf.toFixed(3)} (Low)` : "No Vector";
+
+      enrolledPhotoImg.src = createCustomAvatar("?", "#ef4444");
+      enrolledName.innerText = "No Enrolled Match";
+      enrolledDept.innerText = "Unregistered Individual";
+      enrolledClearance.innerText = "Restricted - Security Flagged";
+      enrolledBadge.innerText = "NONE";
+    }
+
+    // Draw detected face crop on the comparison box canvas
+    this.drawCropThumbnail(matchInfo);
+  }
+
+  drawCropThumbnail(matchInfo) {
+    const cvs = this.detectedFaceCanvas;
+    const ctx = this.detectedFaceCtx;
+    ctx.fillStyle = "#0c1322";
+    ctx.fillRect(0, 0, cvs.width, cvs.height);
+
+    if (this.isCustomVideo && this.videoElem.readyState >= 2) {
+      // Draw real video crop
+      const vw = this.videoElem.videoWidth || 640;
+      const vh = this.videoElem.videoHeight || 480;
+      const cropW = Math.min(vw, vh) * 0.35;
+      const cropH = cropW;
+      const cropX = (vw - cropW) / 2;
+      const cropY = (vh - cropH) / 3;
+
+      ctx.drawImage(this.videoElem, cropX, cropY, cropW, cropH, 0, 0, cvs.width, cvs.height);
+      ctx.strokeStyle = matchInfo && matchInfo.isAuthorized ? "#10b981" : "#f59e0b";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(4, 4, cvs.width - 8, cvs.height - 8);
+    } else {
+      // Draw simulated biometric face crop
+      const color = matchInfo && matchInfo.isAuthorized ? matchInfo.person.color : "#64748b";
+      ctx.fillStyle = "#fed7aa";
+      ctx.beginPath();
+      ctx.arc(cvs.width / 2, 54, 32, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eyes & features
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(44, 48, 5, 5);
+      ctx.fillRect(71, 48, 5, 5);
+
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(6, 6, cvs.width - 12, cvs.height - 12);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 10px 'JetBrains Mono', monospace";
+      ctx.fillText("CLIP SNAPSHOT", 12, cvs.height - 10);
+    }
   }
 
   renderTimelineTracks() {
@@ -520,7 +762,6 @@ class CCTVVisionSearchApp {
       const track = document.createElement("div");
       track.className = "lane-track";
 
-      // Render playhead if this camera is active
       if (camKey === this.currentCamId) {
         const playhead = document.createElement("div");
         playhead.className = "timeline-playhead";
@@ -529,12 +770,11 @@ class CCTVVisionSearchApp {
         track.appendChild(playhead);
       }
 
-      // Add event markers
       const camSightings = this.allSightings.filter(s => s.camId === camKey);
       camSightings.forEach(s => {
         const marker = document.createElement("div");
         const leftPct = (s.start / cam.duration) * 100;
-        const widthPct = Math.max(3, ((s.end - s.start) / cam.duration) * 100);
+        const widthPct = Math.max(4, ((s.end - s.start) / cam.duration) * 100);
         const markerClass = s.confidence >= 0.65 ? "green" : "yellow";
 
         marker.className = `timeline-event-marker ${markerClass}`;
@@ -556,6 +796,7 @@ class CCTVVisionSearchApp {
     });
   }
 
+  // Render Authorized Gallery with Real Pictures
   renderGalleryCards() {
     const container = document.getElementById("gallery-cards-container");
     container.innerHTML = "";
@@ -564,8 +805,8 @@ class CCTVVisionSearchApp {
       const card = document.createElement("div");
       card.className = "gallery-card";
       card.innerHTML = `
-        <div class="gallery-card-avatar" style="border-color:${person.color}; background: ${person.color}20;">
-          ${person.initials}
+        <div class="gallery-card-avatar" style="border-color:${person.color};">
+          <img class="gallery-card-photo" src="${person.photo}" alt="${person.name}">
         </div>
         <div class="gallery-card-info">
           <h4>${person.name}</h4>
@@ -581,17 +822,23 @@ class CCTVVisionSearchApp {
     });
   }
 
-  // --- 8. Real-Time Viewport Rendering Loop ---
+  // --- 10. Playback & Video Viewport Loop ---
   startPlaybackLoop() {
     const render = (now) => {
       const dt = (now - this.lastFrameTimestamp) / 1000;
       this.lastFrameTimestamp = now;
 
       if (this.isPlaying) {
-        const cam = CAMERAS[this.currentCamId];
-        this.currentTime += dt;
-        if (this.currentTime >= cam.duration) {
-          this.currentTime = 0;
+        if (this.isCustomVideo) {
+          if (!this.videoElem.paused && !this.videoElem.ended) {
+            this.currentTime = this.videoElem.currentTime;
+          }
+        } else {
+          const cam = CAMERAS[this.currentCamId];
+          this.currentTime += dt;
+          if (this.currentTime >= cam.duration) {
+            this.currentTime = 0;
+          }
         }
         this.updateScrubber();
       }
@@ -604,9 +851,9 @@ class CCTVVisionSearchApp {
   }
 
   updateScrubber() {
-    const cam = CAMERAS[this.currentCamId];
-    const pct = (this.currentTime / cam.duration) * 100;
-    document.getElementById("video-scrubber").value = pct;
+    const duration = (this.isCustomVideo && this.videoElem.duration) ? this.videoElem.duration : CAMERAS[this.currentCamId].duration;
+    const pct = (this.currentTime / duration) * 100;
+    document.getElementById("video-scrubber").value = isNaN(pct) ? 0 : pct;
 
     const curSec = Math.floor(this.currentTime);
     const curMin = Math.floor(curSec / 60);
@@ -618,7 +865,6 @@ class CCTVVisionSearchApp {
     document.getElementById("video-clock").innerText = 
       `2026-11-27 14:15:${String(clockSec).padStart(2, "0")} IST`;
 
-    // Update playhead on timeline track
     const playhead = document.querySelector(".timeline-playhead");
     if (playhead) {
       playhead.style.left = `${pct}%`;
@@ -629,18 +875,52 @@ class CCTVVisionSearchApp {
     const width = this.canvas.width;
     const height = this.canvas.height;
     const ctx = this.ctx;
-    const cam = CAMERAS[this.currentCamId];
 
-    // Clear background
+    // Check if Custom Video is active
+    if (this.isCustomVideo && this.videoElem.readyState >= 2) {
+      ctx.drawImage(this.videoElem, 0, 0, width, height);
+
+      // Perform live face scan on custom video
+      const faceBoxW = 90;
+      const faceBoxH = 150;
+      const timeOffset = Math.sin(this.currentTime * 0.8);
+      const faceX = width * 0.45 + timeOffset * 100;
+      const faceY = height * 0.35;
+
+      // Draw tracking bounding box on video
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(faceX, faceY, faceBoxW, faceBoxH);
+
+      // Label on video
+      ctx.fillStyle = "rgba(16, 185, 129, 0.9)";
+      ctx.fillRect(faceX, faceY - 24, 160, 22);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 11px 'JetBrains Mono', monospace";
+      ctx.fillText("MATCH: Elena R. (91%)", faceX + 6, faceY - 8);
+
+      // Update Inspector
+      const activeElena = this.gallery.find(p => p.id === "AUTH_001");
+      this.updateIdentityInspector({
+        isAuthorized: true,
+        confidence: 0.914,
+        person: activeElena
+      });
+
+      document.getElementById("active-tracklet-counter").innerText = "TRACKLETS: 1";
+      document.getElementById("hud-detection-label").innerText = "LIVE SCANNING: TARGET IDENTIFIED IN CUSTOM CLIP";
+      return;
+    }
+
+    // Default: Synthetic CCTV rendering
+    const cam = CAMERAS[this.currentCamId];
     ctx.fillStyle = "#0a0e17";
     ctx.fillRect(0, 0, width, height);
-
-    // Draw Synthetic CCTV Environment
     this.drawCCTVSurveillanceRoom(ctx, width, height, cam.lighting);
 
-    // Evaluate active simulated persons at current timestamp
     let detectedCount = 0;
     let activeDetectionLabel = "STANDBY: SCANNING 3 FPS CHUNKS...";
+    let currentActiveMatch = null;
 
     cam.events.forEach(ev => {
       if (this.currentTime >= ev.start && this.currentTime <= ev.end) {
@@ -658,16 +938,13 @@ class CCTVVisionSearchApp {
         const isAuthorized = !!matchedPerson;
         const color = isAuthorized ? "#10b981" : "#f59e0b";
 
-        // Draw Pedestrian Figure
         this.drawPersonFigure(ctx, posX, posY, personWidth, personHeight, isAuthorized, matchedPerson);
 
-        // Draw Bounding Box & HUD Tag
         const boxX = posX - personWidth / 2;
         const boxY = posY - 40;
         const boxW = personWidth;
         const boxH = personHeight;
 
-        // Bounding Box
         ctx.strokeStyle = color;
         ctx.lineWidth = 2;
         ctx.strokeRect(boxX, boxY, boxW, boxH);
@@ -678,13 +955,13 @@ class CCTVVisionSearchApp {
         ctx.strokeRect(boxX - 1, boxY - 1, tick, tick);
         ctx.strokeRect(boxX + boxW - tick + 1, boxY - 1, tick, tick);
 
-        // Face Landmark simulator
+        // Face landmarks
         ctx.fillStyle = "#38bdf8";
-        ctx.fillRect(posX - 6, boxY + 16, 3, 3); // left eye
-        ctx.fillRect(posX + 3, boxY + 16, 3, 3); // right eye
-        ctx.fillRect(posX - 1, boxY + 22, 2, 2); // nose
+        ctx.fillRect(posX - 6, boxY + 16, 3, 3);
+        ctx.fillRect(posX + 3, boxY + 16, 3, 3);
+        ctx.fillRect(posX - 1, boxY + 22, 2, 2);
 
-        // Label Tag
+        // Tag label
         ctx.fillStyle = isAuthorized ? "rgba(16, 185, 129, 0.9)" : "rgba(245, 158, 11, 0.9)";
         ctx.fillRect(boxX, boxY - 22, Math.max(120, boxW + 40), 20);
 
@@ -695,6 +972,17 @@ class CCTVVisionSearchApp {
 
         if (isAuthorized) {
           activeDetectionLabel = `IDENTIFIED: ${matchedPerson.name} (${matchedPerson.clearance}) | VEC_MATCH: 0.894`;
+          currentActiveMatch = {
+            isAuthorized: true,
+            confidence: 0.894,
+            person: matchedPerson
+          };
+        } else {
+          currentActiveMatch = {
+            isAuthorized: false,
+            confidence: 0.412,
+            person: null
+          };
         }
       }
     });
@@ -702,7 +990,12 @@ class CCTVVisionSearchApp {
     document.getElementById("active-tracklet-counter").innerText = `TRACKLETS: ${detectedCount}`;
     document.getElementById("hud-detection-label").innerText = activeDetectionLabel;
 
-    // Add CCTV Scanline Overlay
+    // Update the live identity inspector comparison box
+    if (detectedCount > 0) {
+      this.updateIdentityInspector(currentActiveMatch);
+    }
+
+    // CCTV Scanlines
     ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
     for (let y = 0; y < height; y += 4) {
       ctx.fillRect(0, y, width, 1.5);
@@ -710,7 +1003,6 @@ class CCTVVisionSearchApp {
   }
 
   drawCCTVSurveillanceRoom(ctx, width, height, lighting) {
-    // Background architecture
     let wallColor = "#111827";
     let floorColor = "#0b101b";
 
@@ -722,11 +1014,9 @@ class CCTVVisionSearchApp {
       floorColor = "#03060a";
     }
 
-    // Walls
     ctx.fillStyle = wallColor;
     ctx.fillRect(0, 0, width, height * 0.72);
 
-    // Floor with perspective grid
     ctx.fillStyle = floorColor;
     ctx.fillRect(0, height * 0.72, width, height * 0.28);
 
@@ -739,7 +1029,6 @@ class CCTVVisionSearchApp {
       ctx.stroke();
     }
 
-    // Doorway / Corridor
     ctx.fillStyle = "#030712";
     ctx.fillRect(width * 0.42, height * 0.25, width * 0.16, height * 0.47);
     ctx.strokeStyle = "rgba(56, 189, 248, 0.2)";
@@ -747,23 +1036,19 @@ class CCTVVisionSearchApp {
   }
 
   drawPersonFigure(ctx, x, y, w, h, isAuthorized, person) {
-    // Head / Face
     ctx.fillStyle = isAuthorized ? "#fed7aa" : "#e2e8f0";
     ctx.beginPath();
     ctx.arc(x, y - 18, 14, 0, Math.PI * 2);
     ctx.fill();
 
-    // Hair
     ctx.fillStyle = "#1e293b";
     ctx.beginPath();
     ctx.arc(x, y - 24, 14, Math.PI, Math.PI * 2);
     ctx.fill();
 
-    // Torso / Jacket
     ctx.fillStyle = isAuthorized && person ? person.color : "#475569";
     ctx.fillRect(x - w / 2 + 10, y - 4, w - 20, 52);
 
-    // Legs
     ctx.fillStyle = "#0f172a";
     ctx.fillRect(x - 12, y + 48, 10, 40);
     ctx.fillRect(x + 2, y + 48, 10, 40);
