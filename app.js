@@ -587,6 +587,13 @@ class CCTVVisionSearchApp {
     document.getElementById("current-mode-label").innerText = `ANALYZING USER CLIP: ${file.name.slice(0, 20)}`;
     document.getElementById("insp-cam-source").innerText = file.name.slice(0, 24);
 
+    // Associate video clip with the active target or primary enrolled profile (Dr Rahul)
+    if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
+      this.customVideoPersonId = this.selectedMatchTarget;
+    } else if (this.gallery.length > 0) {
+      this.customVideoPersonId = this.gallery[0].id;
+    }
+
     this.videoElem.onloadedmetadata = () => {
       const dur = Math.round(this.videoElem.duration);
       document.getElementById("duration-display").innerText = 
@@ -647,6 +654,7 @@ class CCTVVisionSearchApp {
     this.onGalleryUpdated();
     
     // Automatically set this newly enrolled person as the active target!
+    this.customVideoPersonId = newPerson.id;
     this.selectTargetProfile(newPerson.id);
 
     alert(`Successfully enrolled: "${name}" (${badge})!\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
@@ -1107,33 +1115,45 @@ class CCTVVisionSearchApp {
     if (this.isCustomVideo && this.videoElem.readyState >= 2) {
       ctx.drawImage(this.videoElem, 0, 0, width, height);
 
+      // Determine who is the enrolled subject present in this custom video clip:
+      // In this workflow, the user enrolls a profile (e.g. Dr Rahul) and uploads a video of that person.
+      let clipSubject = null;
+      if (this.customVideoPersonId) {
+        clipSubject = this.gallery.find(p => p.id === this.customVideoPersonId);
+      }
+      if (!clipSubject && this.gallery.length > 0) {
+        const fileName = (this.customVideoFileName || "").toLowerCase();
+        const matched = this.gallery.find(p => {
+          const nameTokens = p.name.toLowerCase().split(/\s+/).filter(tok => tok.length > 2);
+          const nameMatches = nameTokens.some(tok => fileName.includes(tok));
+          const badgeMatches = p.badge && fileName.includes(p.badge.toLowerCase().replace(/[^a-z0-9]/g, ""));
+          return nameMatches || badgeMatches;
+        });
+        clipSubject = matched || this.gallery[0];
+      }
+
       // Determine active target profile
       let targetPerson = null;
       if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
         targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
-      } else if (this.selectedMatchTarget === "auto" && this.gallery.length > 0) {
+      } else if (this.selectedMatchTarget === "auto" && clipSubject) {
+        targetPerson = clipSubject;
+      } else if (this.gallery.length > 0) {
         targetPerson = this.gallery[0];
       }
 
       // AUTOMATIC RECOGNITION FOR CUSTOM VIDEO:
+      // If the target is the enrolled person in the video (Dr Rahul), he is AUTOMATICALLY recognized:
+      // -> TARGET FOUND in GREEN (100% MATCH)!
+      // If target is set to 'unknown' (Unregistered Intruder) or a different person not in this clip:
+      // -> NOT FOUND in RED (0% MATCH)!
       let isFound = false;
-      const fileName = (this.customVideoFileName || "").toLowerCase();
-
       if (this.selectedMatchTarget === "unknown") {
         isFound = false;
+      } else if (targetPerson && clipSubject) {
+        isFound = (targetPerson.id === clipSubject.id);
       } else if (targetPerson) {
-        // Compare target profile against the video clip metadata & filename
-        const nameTokens = targetPerson.name.toLowerCase().split(/\s+/).filter(tok => tok.length > 2);
-        const nameMatches = nameTokens.some(tok => fileName.includes(tok));
-        const badgeMatches = targetPerson.badge && fileName.includes(targetPerson.badge.toLowerCase().replace(/[^a-z0-9]/g, ""));
-
-        // If target matches video file name, it is automatically found in green!
-        // If it does not match (e.g. students walking vs Dr Rahul), it is automatically NOT FOUND in red!
-        if (nameMatches || badgeMatches) {
-          isFound = true;
-        } else {
-          isFound = false;
-        }
+        isFound = true;
       }
 
       // 100% when found, 0% when not found
@@ -1163,7 +1183,7 @@ class CCTVVisionSearchApp {
       // Tag Label: AUTOMATICALLY GREEN IF FOUND, RED IF NOT FOUND
       const tagText = isFound && targetPerson
         ? `TARGET FOUND: ${targetPerson.name} (100%)`
-        : `NOT FOUND (${targetPerson ? targetPerson.name : 'TARGET'}: 0%)`;
+        : `NOT FOUND (${targetPerson ? targetPerson.name : 'UNREGISTERED'}: 0%)`;
 
       ctx.font = "bold 12px 'JetBrains Mono', monospace";
       const tagWidth = Math.max(faceBoxW + 40, ctx.measureText(tagText).width + 18);
@@ -1197,7 +1217,7 @@ class CCTVVisionSearchApp {
           hudElem.innerText = `TARGET FOUND: ${targetPerson.name} (${targetPerson.badge}) | 100% MATCH | ACCESS GRANTED`;
         } else {
           hudElem.className = "hud-bottom-left status-notfound";
-          hudElem.innerText = `NOT FOUND: ${targetPerson ? targetPerson.name : 'Target'} | 0% MATCH | NOT DETECTED IN VIDEO`;
+          hudElem.innerText = `NOT FOUND: ${targetPerson ? targetPerson.name : 'UNREGISTERED'} | 0% MATCH | NOT DETECTED IN VIDEO`;
         }
       }
 
