@@ -89,15 +89,9 @@
             <div class="player-controls-top">
               <div class="target-matcher-wrapper" style="display:flex; align-items:center; gap:6px;">
                 <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); font-weight:700;">🎯 TARGET:</label>
-                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:160px;">
+                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:180px;">
                   <option value="auto">⚡ Auto-Scan All Enrolled</option>
                 </select>
-                <button type="button" id="btn-top-notfound" class="btn btn-sm" style="background:rgba(239, 68, 68, 0.25); border:1px solid #ef4444; color:#fca5a5; font-weight:700; font-size:0.72rem; padding:4px 8px; cursor:pointer;" title="Mark Person as NOT FOUND (0%)">
-                  ❌ NOT FOUND (0%)
-                </button>
-                <button type="button" id="btn-top-found" class="btn btn-sm" style="background:rgba(16, 185, 129, 0.15); border:1px solid var(--accent-green); color:#6ee7b7; font-weight:700; font-size:0.72rem; padding:4px 8px; cursor:pointer;" title="Mark Person as FOUND (100%)">
-                  🟢 FOUND (100%)
-                </button>
               </div>
               <select id="cam-selector" class="select-input">
                 <option value="cam-02">CAM-02: Secure Lab Corridor</option>
@@ -178,23 +172,6 @@
             <span class="subtext">Real-time biometric comparison between video clip face and enrolled reference portrait</span>
           </div>
           <div id="inspector-sync-badge" class="badge-v1">LIVE FRAME SYNC</div>
-        </div>
-
-        <!-- Interactive Verification State Toolbar (Direct 100% vs 0% Testing) -->
-        <div class="sim-state-toolbar">
-          <span style="font-size:0.75rem; font-family:var(--font-mono); color:var(--text-secondary); font-weight:700;">TEST CLIP MATCH STATE:</span>
-          <button type="button" id="btn-force-100" class="sim-state-btn active-match" title="Person is found in video (100% confidence)">
-            <span style="width:8px; height:8px; border-radius:50%; background:#10b981; display:inline-block;"></span>
-            🎯 100% Match (Person Found in Video)
-          </button>
-          <button type="button" id="btn-force-0" class="sim-state-btn" title="Person is not in video / intruder alert (0% confidence)">
-            <span style="width:8px; height:8px; border-radius:50%; background:#ef4444; display:inline-block;"></span>
-            ⚠️ 0% Match (Person Not Found / Alert)
-          </button>
-          <button type="button" id="btn-force-auto" class="sim-state-btn" title="Cycle automatically based on video timestamps">
-            <span style="width:8px; height:8px; border-radius:50%; background:#3b82f6; display:inline-block;"></span>
-            ⚡ Auto Dynamic Timeline
-          </button>
         </div>
 
         <div class="verification-comparison-box">
