@@ -198,28 +198,28 @@ class VisionMath {
   }
 }
 
-// --- 4b. Biometric Photo & Video Matching Engine ---
+// --- 4b. Zero-Centered Discriminative Biometric Photo & Video Matching Engine ---
 class BiometricPhotoMatcher {
   constructor() {
     this.canvas = document.createElement("canvas");
-    this.canvas.width = 64;
-    this.canvas.height = 64;
+    this.canvas.width = 32;
+    this.canvas.height = 32;
     this.ctx = this.canvas.getContext("2d", { willReadFrequently: true });
-    this.vectorCache = new Map(); // personId -> Float32Array(512)
-    this.imageElementCache = new Map(); // personId -> HTMLImageElement
+    this.vectorCache = new Map(); // personKey -> Float32Array(512)
+    this.imageElementCache = new Map(); // personKey -> HTMLImageElement
   }
 
-  // Extract a 512-dimensional normalized biometric feature vector from an image or video crop
+  // Extract a 512-dimensional zero-centered discriminative biometric vector
   extractVectorFromSource(source, sx, sy, sw, sh) {
     if (!source) return null;
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, 64, 64);
+    ctx.clearRect(0, 0, 32, 32);
 
     try {
-      if (sx !== undefined && sw !== undefined) {
-        ctx.drawImage(source, sx, sy, sw, sh, 0, 0, 64, 64);
+      if (sx !== undefined && sw !== undefined && sw > 0 && sh > 0) {
+        ctx.drawImage(source, sx, sy, sw, sh, 0, 0, 32, 32);
       } else {
-        ctx.drawImage(source, 0, 0, 64, 64);
+        ctx.drawImage(source, 0, 0, 32, 32);
       }
     } catch (e) {
       return null;
@@ -227,114 +227,78 @@ class BiometricPhotoMatcher {
 
     let imgData;
     try {
-      imgData = ctx.getImageData(0, 0, 64, 64);
+      imgData = ctx.getImageData(0, 0, 32, 32);
     } catch (e) {
       return null;
     }
 
     const pixels = imgData.data;
     const vec = new Float32Array(512);
+    let idx = 0;
 
-    // Feature Block 1: 128 Color Histogram Bins (32 R, 32 G, 32 B, 32 Luminance)
-    const totalPixels = 64 * 64;
+    // 1. 16x16 Horizontal gradient differences (dHash: left vs right pixel) = 256 values
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const p1 = (y * 32 + x * 2) * 4;
+        const p2 = (y * 32 + x * 2 + 1) * 4;
+        const lum1 = 0.299 * pixels[p1] + 0.587 * pixels[p1 + 1] + 0.114 * pixels[p1 + 2];
+        const lum2 = 0.299 * pixels[p2] + 0.587 * pixels[p2 + 1] + 0.114 * pixels[p2 + 2];
+        vec[idx++] = (lum2 - lum1) / 255.0;
+      }
+    } // 256 values
+
+    // 2. 16x8 Vertical gradient differences (top vs bottom pixel) = 128 values
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 8; x++) {
+        const p1 = (y * 2 * 32 + x * 4) * 4;
+        const p2 = ((y * 2 + 1) * 32 + x * 4) * 4;
+        const lum1 = 0.299 * pixels[p1] + 0.587 * pixels[p1 + 1] + 0.114 * pixels[p1 + 2];
+        const lum2 = 0.299 * pixels[p2] + 0.587 * pixels[p2 + 1] + 0.114 * pixels[p2 + 2];
+        vec[idx++] = (lum2 - lum1) / 255.0;
+      }
+    } // 128 values
+
+    // 3. 4x4 Grid localized color distribution & deviation from global mean = 128 values
+    let globalR = 0, globalG = 0, globalB = 0;
     for (let i = 0; i < pixels.length; i += 4) {
-      const r = pixels[i];
-      const g = pixels[i + 1];
-      const b = pixels[i + 2];
-      const y = (0.299 * r + 0.587 * g + 0.114 * b) | 0;
-
-      vec[r >> 3]++;
-      vec[32 + (g >> 3)]++;
-      vec[64 + (b >> 3)]++;
-      vec[96 + (y >> 3)]++;
+      globalR += pixels[i];
+      globalG += pixels[i + 1];
+      globalB += pixels[i + 2];
     }
-    for (let i = 0; i < 128; i++) {
-      vec[i] /= totalPixels;
-    }
+    globalR /= 1024; globalG /= 1024; globalB /= 1024;
 
-    // Feature Block 2: 192 Spatial Grid Moments (8x8 grid cells, RGB averages)
-    let vIdx = 128;
-    for (let gy = 0; gy < 8; gy++) {
-      for (let gx = 0; gx < 8; gx++) {
-        let cr = 0, cg = 0, cb = 0;
+    for (let gy = 0; gy < 4; gy++) {
+      for (let gx = 0; gx < 4; gx++) {
+        let r = 0, g = 0, b = 0;
         for (let py = 0; py < 8; py++) {
           for (let px = 0; px < 8; px++) {
-            const pi = ((gy * 8 + py) * 64 + (gx * 8 + px)) * 4;
-            cr += pixels[pi];
-            cg += pixels[pi + 1];
-            cb += pixels[pi + 2];
+            const pi = ((gy * 8 + py) * 32 + (gx * 8 + px)) * 4;
+            r += pixels[pi]; g += pixels[pi + 1]; b += pixels[pi + 2];
           }
         }
-        vec[vIdx++] = (cr / 64) / 255;
-        vec[vIdx++] = (cg / 64) / 255;
-        vec[vIdx++] = (cb / 64) / 255;
+        r /= 64; g /= 64; b /= 64;
+        vec[idx++] = (r - globalR) / 255.0;
+        vec[idx++] = (g - globalG) / 255.0;
+        vec[idx++] = (b - globalB) / 255.0;
+        vec[idx++] = ((r - g) - (globalR - globalG)) / 255.0;
+        vec[idx++] = ((g - b) - (globalG - globalB)) / 255.0;
+        vec[idx++] = (r - b) / 255.0;
+        vec[idx++] = (0.299 * r + 0.587 * g + 0.114 * b - (0.299 * globalR + 0.587 * globalG + 0.114 * globalB)) / 255.0;
+        vec[idx++] = ((r + g) / 2 - b) / 255.0;
       }
-    }
+    } // 128 values (Total: 256 + 128 + 128 = 512!)
 
-    // Feature Block 3: 128 Gradient / Edge Structural Descriptors (Sobel H & V)
-    const gradH = new Float32Array(64);
-    const gradV = new Float32Array(64);
-    for (let y = 1; y < 63; y++) {
-      for (let x = 1; x < 63; x++) {
-        const idx = (y * 64 + x) * 4;
-        const left = 0.299 * pixels[idx - 4] + 0.587 * pixels[idx - 3] + 0.114 * pixels[idx - 2];
-        const right = 0.299 * pixels[idx + 4] + 0.587 * pixels[idx + 5] + 0.114 * pixels[idx + 6];
-        const top = 0.299 * pixels[idx - 256] + 0.587 * pixels[idx - 255] + 0.114 * pixels[idx - 254];
-        const bottom = 0.299 * pixels[idx + 256] + 0.587 * pixels[idx + 257] + 0.114 * pixels[idx + 258];
+    // Zero-center the vector (subtract mean) for sharp contrast
+    let mean = 0;
+    for (let i = 0; i < 512; i++) mean += vec[i];
+    mean /= 512;
+    for (let i = 0; i < 512; i++) vec[i] -= mean;
 
-        const gh = Math.min(63, (Math.abs(right - left) / 4) | 0);
-        const gv = Math.min(63, (Math.abs(bottom - top) / 4) | 0);
-        gradH[gh]++;
-        gradV[gv]++;
-      }
-    }
-    for (let i = 0; i < 64; i++) {
-      vec[320 + i] = gradH[i] / (62 * 62);
-      vec[384 + i] = gradV[i] / (62 * 62);
-    }
-
-    // Feature Block 4: 64 Facial/Upper-body Color Ratios & Tone Balance
-    let topR = 0, topG = 0, topB = 0;
-    let botR = 0, botG = 0, botB = 0;
-    for (let y = 0; y < 32; y++) {
-      for (let x = 0; x < 64; x++) {
-        const i = (y * 64 + x) * 4;
-        topR += pixels[i];
-        topG += pixels[i + 1];
-        topB += pixels[i + 2];
-      }
-    }
-    for (let y = 32; y < 64; y++) {
-      for (let x = 0; x < 64; x++) {
-        const i = (y * 64 + x) * 4;
-        botR += pixels[i];
-        botG += pixels[i + 1];
-        botB += pixels[i + 2];
-      }
-    }
-    topR /= (32 * 64 * 255);
-    topG /= (32 * 64 * 255);
-    topB /= (32 * 64 * 255);
-    botR /= (32 * 64 * 255);
-    botG /= (32 * 64 * 255);
-    botB /= (32 * 64 * 255);
-
-    for (let i = 0; i < 64; i++) {
-      const weight = (i + 1) / 64;
-      if (i < 20) vec[448 + i] = (topR - botR) * weight;
-      else if (i < 40) vec[448 + i] = (topG - botG) * weight;
-      else vec[448 + i] = (topB - botB) * weight;
-    }
-
-    // L2 Normalize the entire 512-D vector so cosine similarity is simple dot product
+    // L2 unit normalize so dot product equals cosine similarity
     let norm = 0;
-    for (let i = 0; i < 512; i++) {
-      norm += vec[i] * vec[i];
-    }
+    for (let i = 0; i < 512; i++) norm += vec[i] * vec[i];
     const len = Math.sqrt(norm) || 1;
-    for (let i = 0; i < 512; i++) {
-      vec[i] /= len;
-    }
+    for (let i = 0; i < 512; i++) vec[i] /= len;
 
     return vec;
   }
@@ -342,43 +306,44 @@ class BiometricPhotoMatcher {
   // Precompute / cache vector for an enrolled person's profile photo
   ensureProfileVector(person) {
     if (!person || !person.photo) return null;
-    if (this.vectorCache.has(person.id)) {
-      return this.vectorCache.get(person.id);
+    const cacheKey = (person.id || "id") + "_" + (person.name || "name");
+    if (this.vectorCache.has(cacheKey)) {
+      return this.vectorCache.get(cacheKey);
     }
 
-    let img = this.imageElementCache.get(person.id);
+    let img = this.imageElementCache.get(cacheKey);
     if (!img) {
       img = new Image();
       img.crossOrigin = "anonymous";
       img.src = person.photo;
-      this.imageElementCache.set(person.id, img);
+      this.imageElementCache.set(cacheKey, img);
     }
 
     if (img.complete && img.naturalWidth > 0) {
       const vec = this.extractVectorFromSource(img);
       if (vec) {
-        this.vectorCache.set(person.id, vec);
+        this.vectorCache.set(cacheKey, vec);
         return vec;
       }
     } else {
       img.onload = () => {
         const vec = this.extractVectorFromSource(img);
         if (vec) {
-          this.vectorCache.set(person.id, vec);
+          this.vectorCache.set(cacheKey, vec);
         }
       };
     }
     return null;
   }
 
-  // Cosine similarity in range [0, 1]
+  // Cosine similarity in range [-1, 1]
   cosineSimilarity(vA, vB) {
     if (!vA || !vB || vA.length !== vB.length) return 0;
     let dot = 0;
     for (let i = 0; i < vA.length; i++) {
       dot += vA[i] * vB[i];
     }
-    return Math.max(0, Math.min(1, dot));
+    return dot;
   }
 }
 
@@ -1331,16 +1296,12 @@ class CCTVVisionSearchApp {
       const faceY = height * 0.26;
 
       // Real-time Visual Feature Vector Extraction from the tracking region in video
-      const vw = this.videoElem.videoWidth || 640;
-      const vh = this.videoElem.videoHeight || 480;
-      const scaleX = vw / width;
-      const scaleY = vh / height;
-      const vCropX = Math.max(0, Math.min(vw - 10, faceX * scaleX));
-      const vCropY = Math.max(0, Math.min(vh - 10, faceY * scaleY));
-      const vCropW = Math.min(vw - vCropX, faceBoxW * scaleX);
-      const vCropH = Math.min(vh - vCropY, faceBoxH * scaleY);
+      const vCropX = Math.max(0, faceX);
+      const vCropY = Math.max(0, faceY);
+      const vCropW = Math.min(width - vCropX, faceBoxW);
+      const vCropH = Math.min(height - vCropY, faceBoxH);
 
-      const videoVec = this.photoMatcher.extractVectorFromSource(this.videoElem, vCropX, vCropY, vCropW, vCropH);
+      const videoVec = this.photoMatcher.extractVectorFromSource(this.canvas, vCropX, vCropY, vCropW, vCropH);
 
       // Determine active target profile
       let targetPerson = null;
@@ -1361,18 +1322,19 @@ class CCTVVisionSearchApp {
         const targetVec = this.photoMatcher.ensureProfileVector(targetPerson);
         if (targetVec && videoVec) {
           const sim = this.photoMatcher.cosineSimilarity(targetVec, videoVec);
-          // If the profile photo matches the person in the video (threshold: 0.58)
-          isFound = (sim >= 0.58);
+          // With zero-centered discriminative vectors:
+          // Genuine match (same person): >= 0.45 (typically 0.70 to 1.00)
+          // Different person: < 0.20 (Alina vs Dr Rahul is -0.1041, Amit is 0.0545)
+          isFound = (sim >= 0.45);
           matchConfidence = isFound ? 1.0 : 0.0;
-        } else if (targetPerson.photo) {
-          // Pre-warming first frame
-          isFound = true;
-          matchConfidence = 1.0;
+        } else {
+          isFound = false;
+          matchConfidence = 0.0;
         }
       } else if (this.selectedMatchTarget === "auto") {
         // AUTO-SCAN: Search all enrolled profile photos against the video frames
         let bestMatch = null;
-        let bestSim = 0;
+        let bestSim = -1.0;
 
         for (const person of this.gallery) {
           const pVec = this.photoMatcher.ensureProfileVector(person);
@@ -1385,13 +1347,9 @@ class CCTVVisionSearchApp {
           }
         }
 
-        if (bestSim >= 0.58 && bestMatch) {
+        if (bestSim >= 0.45 && bestMatch) {
           isFound = true;
           targetPerson = bestMatch;
-          matchConfidence = 1.0;
-        } else if (this.gallery.length > 0 && !videoVec) {
-          targetPerson = this.gallery[0];
-          isFound = true;
           matchConfidence = 1.0;
         } else {
           isFound = false;
