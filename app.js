@@ -796,6 +796,38 @@ class CCTVVisionSearchApp {
     });
   }
 
+  // Delete Enrolled Person
+  deletePerson(personId) {
+    const person = this.gallery.find(p => p.id === personId);
+    if (!person) return;
+
+    const confirmed = confirm(`Are you sure you want to delete ${person.name} (${person.badge}) from the authorized gallery?\n\nTheir 512-D vector embedding will be purged and they will no longer be recognized as an authorized individual.`);
+    if (!confirmed) return;
+
+    this.gallery = this.gallery.filter(p => p.id !== personId);
+    document.getElementById("gallery-count").innerText = this.gallery.length;
+
+    // Refresh Person Filter Dropdown
+    const filterSelect = document.getElementById("filter-person");
+    filterSelect.innerHTML = `<option value="all">All Enrolled Persons</option>`;
+    this.gallery.forEach(p => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.innerText = p.name;
+      filterSelect.appendChild(opt);
+    });
+
+    // Re-render gallery cards & re-index sightings
+    this.renderGalleryCards();
+    this.runInitialBatchIndexing();
+    this.renderTimelineTracks();
+
+    // Reset Inspector if it was showing this person
+    this.updateIdentityInspector(null);
+
+    alert(`${person.name} has been removed from the authorized gallery.`);
+  }
+
   // Render Authorized Gallery with Real Pictures
   renderGalleryCards() {
     const container = document.getElementById("gallery-cards-container");
@@ -817,7 +849,17 @@ class CCTVVisionSearchApp {
         <div class="embedding-digest" title="ArcFace 512-D L2 Normalized Embedding">
           VEC: [${person.vector.slice(0, 4).map(v => v.toFixed(3)).join(", ")} ... 512d]
         </div>
+        <button class="btn-delete-person" title="Delete & Revoke Clearance" data-id="${person.id}">
+          <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+          Delete Person
+        </button>
       `;
+
+      card.querySelector(".btn-delete-person").addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.deletePerson(person.id);
+      });
+
       container.appendChild(card);
     });
   }
