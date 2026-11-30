@@ -198,13 +198,14 @@ class VisionMath {
   }
 }
 
+// Storage key for persistent gallery
+const STORAGE_KEY = "cctv_vision_gallery_v1";
+
 // --- 5. Main Application Controller ---
 class CCTVVisionSearchApp {
   constructor() {
-    this.gallery = [...INITIAL_GALLERY];
-    this.gallery.forEach(p => {
-      p.vector = VisionMath.generateEmbedding(p.baseFeatureSeed, 0.0);
-    });
+    this.gallery = [];
+    this.loadGalleryFromStorage();
 
     this.currentCamId = "cam-02";
     this.currentTime = 0;
@@ -233,6 +234,63 @@ class CCTVVisionSearchApp {
     this.renderGalleryCards();
     this.renderTimelineTracks();
     this.startPlaybackLoop();
+  }
+
+  // Persistent Gallery Storage (survives page reloads)
+  loadGalleryFromStorage() {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          this.gallery = parsed;
+          return;
+        }
+      }
+    } catch (e) {
+      console.warn("Could not load gallery from localStorage:", e);
+    }
+
+    // Default fallback to initial 4 personnel
+    this.gallery = [...INITIAL_GALLERY];
+    this.gallery.forEach(p => {
+      p.vector = VisionMath.generateEmbedding(p.baseFeatureSeed, 0.0);
+    });
+    this.saveGalleryToStorage();
+  }
+
+  saveGalleryToStorage() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.gallery));
+    } catch (e) {
+      console.warn("Could not save gallery to localStorage:", e);
+    }
+  }
+
+  resetGalleryToDefault() {
+    const confirmed = confirm("Are you sure you want to reset the gallery back to the default 4 authorized personnel?\n\nAny added custom personnel will be cleared and the original 4 profiles will be restored.");
+    if (!confirmed) return;
+
+    localStorage.removeItem(STORAGE_KEY);
+    this.loadGalleryFromStorage();
+    document.getElementById("gallery-count").innerText = this.gallery.length;
+
+    // Refresh Person Filter Dropdown
+    const filterSelect = document.getElementById("filter-person");
+    filterSelect.innerHTML = `<option value="all">All Enrolled Persons</option>`;
+    this.gallery.forEach(p => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.innerText = p.name;
+      filterSelect.appendChild(opt);
+    });
+
+    this.renderGalleryCards();
+    this.runInitialBatchIndexing();
+    this.renderTimelineTracks();
+    this.updateIdentityInspector(null);
+
+    alert("Gallery has been reset to the default 4 authorized personnel.");
   }
 
   initUI() {
@@ -404,6 +462,14 @@ class CCTVVisionSearchApp {
     document.getElementById("btn-export-audit").addEventListener("click", () => {
       this.exportAuditLogCSV();
     });
+
+    // Reset Gallery to Default Button
+    const resetGalleryBtn = document.getElementById("btn-reset-gallery");
+    if (resetGalleryBtn) {
+      resetGalleryBtn.addEventListener("click", () => {
+        this.resetGalleryToDefault();
+      });
+    }
   }
 
   // --- 6. Custom Video Clip Loader & Real-Time Identity Check ---
@@ -458,6 +524,7 @@ class CCTVVisionSearchApp {
     };
 
     this.gallery.push(newPerson);
+    this.saveGalleryToStorage();
     document.getElementById("gallery-count").innerText = this.gallery.length;
 
     // Reset uploaded photo state
@@ -805,6 +872,7 @@ class CCTVVisionSearchApp {
     if (!confirmed) return;
 
     this.gallery = this.gallery.filter(p => p.id !== personId);
+    this.saveGalleryToStorage();
     document.getElementById("gallery-count").innerText = this.gallery.length;
 
     // Refresh Person Filter Dropdown

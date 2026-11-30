@@ -334,10 +334,16 @@
             <h3>Authorized Enrolled Personnel Registry (Vector Gallery)</h3>
             <span class="subtext">Reference photo portraits and 512-dimensional normalized ArcFace feature vectors</span>
           </div>
-          <button id="btn-open-enroll-modal" class="btn btn-primary btn-sm">
-            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-            Enroll New Individual (with Photo)
-          </button>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <button id="btn-reset-gallery" class="btn btn-secondary btn-sm" title="Restore original 4 default demo profiles">
+              <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+              Reset to Default
+            </button>
+            <button id="btn-open-enroll-modal" class="btn btn-primary btn-sm">
+              <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+              Enroll New Individual (with Photo)
+            </button>
+          </div>
         </div>
 
         <div class="gallery-grid" id="gallery-cards-container">
