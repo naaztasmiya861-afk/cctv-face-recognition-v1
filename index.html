@@ -87,6 +87,12 @@
               <span class="cam-timestamp" id="video-clock">2026-11-27 14:15:32 IST</span>
             </div>
             <div class="player-controls-top">
+              <div class="target-matcher-wrapper" style="display:flex; align-items:center; gap:6px;">
+                <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono);">MATCH TARGET:</label>
+                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600;">
+                  <option value="auto">⚡ Auto-Scan All Enrolled</option>
+                </select>
+              </div>
               <select id="cam-selector" class="select-input">
                 <option value="cam-02">CAM-02: Secure Lab Corridor</option>
                 <option value="cam-01">CAM-01: Main HQ Entrance</option>
