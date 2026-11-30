@@ -88,10 +88,16 @@
             </div>
             <div class="player-controls-top">
               <div class="target-matcher-wrapper" style="display:flex; align-items:center; gap:6px;">
-                <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); font-weight:700;">🎯 TARGET PROFILE:</label>
-                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:180px;">
+                <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); font-weight:700;">🎯 TARGET:</label>
+                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:160px;">
                   <option value="auto">⚡ Auto-Scan All Enrolled</option>
                 </select>
+                <button type="button" id="btn-top-notfound" class="btn btn-sm" style="background:rgba(239, 68, 68, 0.25); border:1px solid #ef4444; color:#fca5a5; font-weight:700; font-size:0.72rem; padding:4px 8px; cursor:pointer;" title="Mark Person as NOT FOUND (0%)">
+                  ❌ NOT FOUND (0%)
+                </button>
+                <button type="button" id="btn-top-found" class="btn btn-sm" style="background:rgba(16, 185, 129, 0.15); border:1px solid var(--accent-green); color:#6ee7b7; font-weight:700; font-size:0.72rem; padding:4px 8px; cursor:pointer;" title="Mark Person as FOUND (100%)">
+                  🟢 FOUND (100%)
+                </button>
               </div>
               <select id="cam-selector" class="select-input">
                 <option value="cam-02">CAM-02: Secure Lab Corridor</option>
