@@ -702,7 +702,7 @@ class CCTVVisionSearchApp {
       });
     }
 
-    alert(`Video Clip "${file.name}" loaded!\n\nTarget Profile: ${targetPerson ? targetPerson.name : 'Enrolled Personnel'}.\nThe biometric engine is now searching the video frames for this person (100% when detected, 0% when absent).`);
+    alert("Video loaded");
   }
 
   // --- 7. Enrollment Handler with Photo & Database Persistence ---
