@@ -28,7 +28,9 @@ const MIME_TYPES = {
   '.jpg': 'image/jpeg',
   '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
-  '.webm': 'video/webm'
+  '.webm': 'video/webm',
+  '.bin': 'application/octet-stream',
+  '.wasm': 'application/wasm'
 };
 
 // Helper: Read JSON file safely
