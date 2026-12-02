@@ -6,27 +6,12 @@ An enterprise **Next.js (App Router)** surveillance face-recognition web applica
 
 ## Key Features
 
-- **Officer Authentication (`LoginScreen`):**
-  - Sign-in gate (`OFF-10482` / `Vision@2026` by default) integrated with the **Officers and access** registry.
-  - Supports password show/hide toggle, quick **Fill** helper, session storage tracking (`sessionStorage`), and sidebar **Sign out**.
-- **Command Dashboard (`DashboardTab`):**
-  - Live summary KPIs (**Cameras online**, **Enrolled personnel**, **Sightings today**, **Not-found alerts**).
-  - Interactive **2×2 Camera wall** (`CAM-01 Main HQ Entrance`, `CAM-02 Secure Lab Corridor`, `CAM-03 Server Vault B1`, and **Live Camera**) plus **Recent alerts**.
-- **Live Cameras (`LiveCameraTab`):**
-  - Live laptop webcam stream (`navigator.mediaDevices`) with target selection (**Auto-Scan All Enrolled** or a specific enrolled person).
-  - Keeps the enrolled reference panel hidden until a target is chosen.
-  - `2500ms` blink-hold smoothing (`liveMatchHold`) prevents brief blinks or head movement from dropping a confirmed match.
-  - Side **Identity inspector** + bottom **Live Identity Verification Inspector** (`LIVE FRAME SYNC`).
-- **Investigation (`InvestigationTab`):**
-  - Upload surveillance clips (`MP4` / `WebM`) via **Insert video clip**, pick a target person, scrub/pause/restart playback, view real-time bounding boxes & tracklets, and download verified logs via **Export audit CSV**.
-  - Multi-layer anti-false-positive pipeline for uploaded clips so non-face objects (signs, pavement, shoes) or unregistered people report **NOT FOUND (0%)**.
-  - Side **Identity inspector** + bottom **Video Identity Verification Inspector** (`VIDEO FRAME SYNC`).
-- **Personnel Registry (`PersonnelTab`):**
-  - Clean 3-column horizontal personnel cards showing initials avatar, full name, department, badge ID, and clearance level.
-  - **Enroll person** modal (`Modals`) uploads a portrait photo, extracts its neural face descriptor in-browser, and persists the profile via `/api/gallery`.
-- **Settings (`SettingsTab`):**
-  - **Recognition:** Tune matching strictness sliders saved per device (`Strict match distance`, `Video clip match distance`, `Live camera match distance`, and `Margin over runner-up`).
-  - **Officers and access:** Add officer accounts and toggle `Active` / `Disabled` access (`OFF-10482`, `OFF-20931`, `OFF-30777`) with built-in lockout protection keeping at least one active officer.
+- **Officer Login (`LoginScreen`):** Officer ID authentication (`OFF-10482` / `Vision@2026`), demo **Fill** helper, password toggle, and sidebar **Sign out**.
+- **Command Dashboard (`DashboardTab`):** Live KPI summary cards, 2×2 **Camera wall** (`CAM-01`, `CAM-02`, `CAM-03`, and **Live Camera**), and **Recent alerts**.
+- **Live Cameras (`LiveCameraTab`):** Real-time webcam face verification with target selection, hidden reference until target chosen, `2500ms` blink-hold smoothing, and live biometric inspectors.
+- **Investigation (`InvestigationTab`):** Upload `MP4`/`WebM` clips, select a target, scrub playback, verify faces with multi-layer false-positive filtering, and export logs via **Export audit CSV**.
+- **Personnel (`PersonnelTab`):** 3-column personnel registry cards with portrait upload, in-browser 128-D face descriptor enrollment (`/api/gallery`), and profile removal.
+- **Settings (`SettingsTab`):** Configurable **Recognition** distance sliders (per device) and **Officers and access** controls (`Active`/`Disabled` toggles and **Add officer**).
 
 ---
 
