@@ -1,62 +1,98 @@
-# CCTV Historical Facial Recognition & Sighting Search - Working Prototype v1
+# Vision Search — CCTV Face Recognition & Verification (Next.js)
 
-A fully functional, zero-dependency interactive prototype demonstrating an end-to-end vision pipeline for identifying authorized enrolled personnel across historical CCTV surveillance archives.
+An enterprise Next.js App Router web application for real-time webcam and uploaded video clip face verification against an enrolled personnel database using client-side neural models (`face-api.js`) and Next.js REST API storage.
 
 ---
 
-## 🚀 Quick Start (Two Ways to Run)
+## Quick Start
 
-### Option A: Direct Browser Launch (Instant, No Server Needed)
-Simply open the `index.html` file in any modern web browser:
-* Double-click `index.html` or open in Chrome/Edge/Firefox:
-  `file:///C:/Users/Tasmiya%20Naaz/.gemini/antigravity/scratch/cctv-face-recognition-v1/index.html`
+### Prerequisites
+- **Node.js** 18+ (tested on Node.js v24) and **npm**
 
-### Option B: Local Node.js Server
-If you prefer running a local HTTP server:
-```powershell
-cd "C:\Users\Tasmiya Naaz\.gemini\antigravity\scratch\cctv-face-recognition-v1"
-node server.js
+### Run Locally
+```bash
+git clone https://github.com/naaztasmiya861-afk/cctv-face-recognition-v1.git
+cd cctv-face-recognition-v1
+npm install
+npm run dev
 ```
-Then navigate to: **`http://localhost:3000`** in your browser.
-
----
-
-## 🛠️ Key Capabilities & Features Demonstrated in Prototype v1
-
-1. **Multi-Camera CCTV Surveillance Workstation:**
-   * Toggle between 3 historical camera feeds (`CAM-01`: Main Entrance, `CAM-02`: Secure Lab Corridor, `CAM-03`: Server Vault B1).
-   * Interactive video scrubber, play/pause controls, and live CCTV HUD overlay (camera ID, frame timecodes, active tracklet counter).
-
-2. **Authorized Personnel Gallery (Vector Database):**
-   * Pre-enrolled profiles:
-     * `AUTH_001`: **Dr. Elena Rostova** (Quantum Cryptography, Clearance Level 4)
-     * `AUTH_002`: **Marcus Sterling** (Data Center Infrastructure, Clearance Level 3)
-     * `AUTH_003`: **Amina Patel** (Security Operations Director, Clearance Level 5)
-     * `AUTH_004`: **David Kim** (Senior Network Engineer, Clearance Level 2)
-   * **Enroll New Individuals:** Add custom names, badge numbers, department, and clearance level to generate new 512-D L2-normalized feature embeddings dynamically.
-
-3. **Batch Video Ingestion & Pipeline Engine:**
-   * Configure **Frame Decimation** (downsampling 25 FPS down to 1–10 FPS, cutting processing load by 85%).
-   * Configure **Quality Filtering Threshold** (MagFace score rejecting motion blur and extreme head angles).
-   * Select **Tracklet Grouping Strategy** (ByteTrack top-2 quality pooling vs single-frame vs exhaustive).
-   * Execute batch pipeline with live multi-stage metrics (Frames Decoded, Faces Detected, Tracklets Formed, Vector Searches, Matches Confirmed).
-
-4. **Interactive Timeline & Sightings Stream:**
-   * Visual multi-camera chronological track lanes.
-   * Click any sighting card or timeline marker to **seek the video immediately to that exact second** with the identified individual highlighted in a green bounding box.
-   * Confidence threshold filter slider (&ge; 65% for High Confidence Match, 50–64% for Review Candidate).
-
-5. **Incident Audit Export:**
-   * One-click export to CSV with incident ID, camera ID, person ID, department, confidence score, and timestamp.
-
----
-
-## 📁 File Structure
+Or run in production mode:
+```bash
+npm run build
+npm run start
 ```
+Then open **`http://localhost:3000`** in your browser.
+
+### Default Officer Sign-In
+- **Officer ID:** `OFF-10482` (or `OFF-20931`)
+- **Password:** `Vision@2026`
+*(You can also click **Fill** on the sign-in card.)*
+
+---
+
+## Key Capabilities
+
+1. **Officer Authentication (`LoginScreen`):**
+   - Clean sign-in gate backed by the active/disabled officer registry managed in **Settings**.
+   - Supports password visibility toggle, quick demo fill, and sidebar **Sign out**.
+
+2. **Command Dashboard (`DashboardTab`):**
+   - Live KPI overview (**Cameras online**, **Enrolled personnel**, **Sightings today**, **Not-found alerts**).
+   - 2×2 **Camera wall** tiles (`CAM-01`, `CAM-02`, `CAM-03`, and **Live Camera**) plus **Recent alerts**.
+
+3. **Live Cameras (`LiveCameraTab`):**
+   - Dedicated laptop webcam verification with **Target** selection (`Auto-Scan All Enrolled` or specific individual).
+   - Enrolled reference stays hidden until a target is chosen; smooth `2500ms` blink-hold prevents flickering.
+   - Real-time side **Identity inspector** and full-width **Live Identity Verification Inspector**.
+
+4. **Investigation (`InvestigationTab`):**
+   - Upload MP4/WebM video clips via **Insert video clip**, choose a target profile, inspect bounding boxes/tracklets on canvas, scrub playback, and export sightings via **Export audit CSV**.
+   - Multi-layer anti-false-positive verification: 68-landmark facial geometry check, color video pixel/skin-chrominance check, runner-up distance margin, and multi-scan confirmation before locking `TARGET FOUND (100%)`.
+   - Bottom **Video Identity Verification Inspector** (`VIDEO FRAME SYNC`).
+
+5. **Personnel Registry (`PersonnelTab`):**
+   - Compact 3-column horizontal personnel cards displaying initials avatar, name, department, badge ID, clearance level, and deletion control.
+   - **Enroll person** modal supports portrait photo upload and dynamic 128-D neural face descriptor extraction saved via `/api/gallery`.
+
+6. **Settings (`SettingsTab`):**
+   - **Recognition:** Configurable distance sliders saved per device (`Strict match distance`, `Video clip match distance`, `Live camera match distance`, and `Margin over runner-up`) applied live to the face matcher.
+   - **Officers and access:** Enable/disable existing officer IDs or add new authorized officer accounts (`OFF-10482`, `OFF-20931`, `OFF-30777`, etc.).
+
+---
+
+## Project Structure
+
+```text
 cctv-face-recognition-v1/
-├── index.html     # Single Page Application layout & surveillance HUD
-├── styles.css     # Dark surveillance UI styling, timeline tracks, and cards
-├── app.js         # Core computer vision simulator, ByteTracker, ArcFace math, UI controller
-├── server.js      # Zero-dependency native Node.js HTTP server
-└── README.md      # Documentation & quick start guide
+├── src/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── gallery/
+│   │   │   │   ├── [id]/route.js       # DELETE /api/gallery/:id
+│   │   │   │   └── route.js            # GET, POST /api/gallery
+│   │   │   ├── reset-gallery/route.js  # POST /api/reset-gallery
+│   │   │   └── sightings/route.js      # GET, POST /api/sightings
+│   │   ├── globals.css                 # Application styling (white enterprise theme)
+│   │   ├── layout.js                   # Root layout, fonts & face-api.js loader
+│   │   └── page.js                     # Main Next.js client application entry
+│   ├── components/
+│   │   ├── DashboardTab.jsx
+│   │   ├── InvestigationTab.jsx
+│   │   ├── LiveCameraTab.jsx
+│   │   ├── LoginScreen.jsx
+│   │   ├── Modals.jsx
+│   │   ├── PersonnelTab.jsx
+│   │   ├── SettingsTab.jsx
+│   │   └── Sidebar.jsx
+│   └── lib/
+│       ├── db.js                       # Server JSON read/write helpers
+│       └── visionEngine.js             # NeuralFaceMatcher & workstation controller
+├── public/
+│   ├── models/                         # SSD MobileNet, TinyFace, Landmark 68, Recognition weights
+│   └── vendor/face-api.js              # Client-side face detection & descriptor engine
+├── database/
+│   └── gallery.json                    # Persisted personnel database
+├── next.config.mjs
+├── jsconfig.json
+└── package.json
 ```
