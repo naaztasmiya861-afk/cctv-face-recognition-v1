@@ -27,7 +27,8 @@ Settings (SettingsTab):
 * Configurable Recognition distance sliders (per device) and Officers and access controls (Active/Disabled toggles and Add officer).
 
 # How it works
-Architecture:
+Step by step:
+1)Sign in. The officer enters an Officer ID and password. Only registered, active officers get in.
 
 
 
