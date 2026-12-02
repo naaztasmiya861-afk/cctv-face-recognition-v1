@@ -372,9 +372,12 @@ class NeuralFaceEngine {
     this.captureCtx = this.captureCanvas.getContext("2d", { willReadFrequently: true });
     this.padCanvas = document.createElement("canvas");
     this.padCtx = this.padCanvas.getContext("2d", { willReadFrequently: true });
+    this.tileCanvas = document.createElement("canvas");
+    this.tileCtx = this.tileCanvas.getContext("2d", { willReadFrequently: true });
     this.STRICT_THRESHOLD = 0.46;
     this.MATCH_THRESHOLD = 0.52;
     this.LIVE_CAMERA_THRESHOLD = 0.58;
+    this.MARGIN_THRESHOLD = 0.06;
   }
 
   async ensureLoaded() {
@@ -395,6 +398,11 @@ class NeuralFaceEngine {
           faceapi.nets.faceRecognitionNet.loadFromUri(modelUri)
         ]);
         this.isReady = true;
+        const modelsPill = document.getElementById("models-status-pill");
+        if (modelsPill) {
+          modelsPill.innerText = "Models loaded";
+          modelsPill.classList.add("loaded");
+        }
         return true;
       } catch (err) {
         console.error("Error loading neural face models:", err);
@@ -495,18 +503,93 @@ class NeuralFaceEngine {
     const box = det.detection.box;
     if (box.width < minBoxSize || box.height < minBoxSize) return false;
     const aspect = box.width / box.height;
-    if (aspect < 0.48 || aspect > 1.58) return false;
+    if (aspect < 0.55 || aspect > 1.38) return false;
 
-    // Validate 68-point facial anatomy: eyes must be strictly above mouth
+    // Validate 68-point facial anatomy: eyes separated horizontally, nose between eyes and mouth
     const leftEye = det.landmarks.getLeftEye();
     const rightEye = det.landmarks.getRightEye();
+    const nose = det.landmarks.getNose();
     const mouth = det.landmarks.getMouth();
-    if (!leftEye.length || !rightEye.length || !mouth.length) return false;
+    if (!leftEye.length || !rightEye.length || !nose.length || !mouth.length) return false;
 
+    const avgX = (pts) => pts.reduce((s, p) => s + p.x, 0) / pts.length;
     const avgY = (pts) => pts.reduce((s, p) => s + p.y, 0) / pts.length;
+    const leftEyeX = avgX(leftEye);
+    const rightEyeX = avgX(rightEye);
     const eyeY = (avgY(leftEye) + avgY(rightEye)) / 2;
+    const noseTipY = nose[Math.min(3, nose.length - 1)].y;
     const mouthY = avgY(mouth);
-    return mouthY > eyeY + box.height * 0.08;
+
+    if (Math.abs(rightEyeX - leftEyeX) < box.width * 0.18) return false;
+    if (noseTipY <= eyeY || noseTipY >= mouthY) return false;
+    return mouthY > eyeY + box.height * 0.14;
+  }
+
+  frameHasColorContent(ctx, width, height) {
+    try {
+      const data = ctx.getImageData(0, 0, width, height).data;
+      const step = Math.max(4, Math.floor((width * height) / 144));
+      let chromaSum = 0;
+      let count = 0;
+      for (let i = 0; i < data.length; i += step * 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        chromaSum += Math.max(r, g, b) - Math.min(r, g, b);
+        count++;
+      }
+      return count > 0 && (chromaSum / count) > 10;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  hasValidFacePixels(ctx, canvasW, canvasH, box, enforceSkinChroma) {
+    try {
+      const ix = Math.max(0, Math.round(box.x + box.width * 0.22));
+      const iy = Math.max(0, Math.round(box.y + box.height * 0.20));
+      const iw = Math.min(canvasW - ix, Math.round(box.width * 0.56));
+      const ih = Math.min(canvasH - iy, Math.round(box.height * 0.60));
+      if (iw < 8 || ih < 8) return false;
+
+      const data = ctx.getImageData(ix, iy, iw, ih).data;
+      const total = iw * ih;
+      let sumL = 0;
+      let sumL2 = 0;
+      let skinPixels = 0;
+
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        sumL += luma;
+        sumL2 += luma * luma;
+        // Broad warm skin chrominance check to filter out sneakers, pavement, poles, signs
+        if (r > b + 6 && r >= g - 4 && luma > 35 && luma < 245) {
+          skinPixels++;
+        }
+      }
+
+      const mean = sumL / total;
+      const stdDev = Math.sqrt(Math.max(0, sumL2 / total - mean * mean));
+      if (stdDev < 10) return false;
+      if (enforceSkinChroma && (skinPixels / total) < 0.16) return false;
+      return true;
+    } catch (e) {
+      return true;
+    }
+  }
+
+  computeBoxIoU(a, b) {
+    const x1 = Math.max(a.x, b.x);
+    const y1 = Math.max(a.y, b.y);
+    const x2 = Math.min(a.x + a.width, b.x + b.width);
+    const y2 = Math.min(a.y + a.height, b.y + b.height);
+    const inter = Math.max(0, x2 - x1) * Math.max(0, y2 - y1);
+    if (inter <= 0) return 0;
+    const union = a.width * a.height + b.width * b.height - inter;
+    return union > 0 ? inter / union : 0;
   }
 
   async detectFacesFromVideo(videoElem, options = {}) {
@@ -518,7 +601,7 @@ class NeuralFaceEngine {
     const minConfidence = options.minConfidence || 0.30;
     const minBoxSize = options.minBoxSize || 20;
 
-    // Use up to 1024px width preserving aspect ratio so small multi-person phone-screen faces remain detectable
+    // Use up to 1024px width preserving aspect ratio so small faces remain detectable
     const scale = Math.min(1, 1024 / vw);
     const cw = Math.round(vw * scale);
     const ch = Math.round(vh * scale);
@@ -530,25 +613,75 @@ class NeuralFaceEngine {
     this.captureCtx.drawImage(videoElem, 0, 0, cw, ch);
     this.captureCtx.filter = "none";
 
-    const detections = await faceapi
-      .detectAllFaces(this.captureCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 8 }))
+    const frameHasColor = options.enforceSkinChroma ? this.frameHasColorContent(this.captureCtx, cw, ch) : false;
+
+    const detOpts = new faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 8 });
+    const fullDets = await faceapi
+      .detectAllFaces(this.captureCanvas, detOpts)
       .withFaceLandmarks()
       .withFaceDescriptors();
 
-    return detections
-      .filter(d => this.isPlausibleFace(d, minBoxSize))
-      .map(d => ({
-        normBox: {
-          x: Math.max(0, d.detection.box.x / cw),
-          y: Math.max(0, d.detection.box.y / ch),
-          width: Math.min(1, d.detection.box.width / cw),
-          height: Math.min(1, d.detection.box.height / ch)
-        },
-        descriptor: d.descriptor
-      }));
+    const collected = [];
+    const pushDetections = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, scaleX, scaleY, refW, refH) => {
+      dets.forEach(d => {
+        if (!this.isPlausibleFace(d, minBoxSize)) return;
+        if (options.enforceSkinChroma && !this.hasValidFacePixels(srcCtx, srcW, srcH, d.detection.box, frameHasColor)) return;
+        const normBox = {
+          x: Math.max(0, (srcOffsetX + d.detection.box.x / scaleX) / refW),
+          y: Math.max(0, (srcOffsetY + d.detection.box.y / scaleY) / refH),
+          width: Math.min(1, (d.detection.box.width / scaleX) / refW),
+          height: Math.min(1, (d.detection.box.height / scaleY) / refH)
+        };
+        if (options.minVideoBoxPx && normBox.height * refH < options.minVideoBoxPx) return;
+        collected.push({
+          normBox,
+          score: d.detection.score || 0,
+          descriptor: d.descriptor
+        });
+      });
+    };
+
+    pushDetections(fullDets, this.captureCtx, cw, ch, 0, 0, scale, scale, vw, vh);
+
+    // Zoomed 3x2 native-resolution overlapping tiles directly from videoElem for wide street/traffic videos
+    if (options.tiledScan && vw >= 640 && vh >= 360) {
+      const srcTileW = Math.round(vw * 0.38);
+      const srcTileH = Math.round(vh * 0.54);
+      const tileScale = Math.min(1, 800 / srcTileW);
+      const tw = Math.round(srcTileW * tileScale);
+      const th = Math.round(srcTileH * tileScale);
+      if (this.tileCanvas.width !== tw || this.tileCanvas.height !== th) {
+        this.tileCanvas.width = tw;
+        this.tileCanvas.height = th;
+      }
+
+      const xStarts = [0, Math.round((vw - srcTileW) / 2), vw - srcTileW];
+      const yStarts = [0, vh - srcTileH];
+      const tileDetOpts = new faceapi.SsdMobilenetv1Options({ minConfidence: Math.max(minConfidence, 0.66), maxResults: 8 });
+
+      for (const oy of yStarts) {
+        for (const ox of xStarts) {
+          this.tileCtx.drawImage(videoElem, ox, oy, srcTileW, srcTileH, 0, 0, tw, th);
+          const tileDets = await faceapi
+            .detectAllFaces(this.tileCanvas, tileDetOpts)
+            .withFaceLandmarks()
+            .withFaceDescriptors();
+          pushDetections(tileDets, this.tileCtx, tw, th, ox, oy, tileScale, tileScale, vw, vh);
+        }
+      }
+    }
+
+    // Deduplicate overlapping detections from full-frame and zoomed tiles (prefer higher confidence)
+    collected.sort((a, b) => b.score - a.score);
+    const merged = [];
+    for (const item of collected) {
+      const duplicate = merged.some(m => this.computeBoxIoU(m.normBox, item.normBox) >= 0.35);
+      if (!duplicate) merged.push(item);
+    }
+    return merged;
   }
 
-  evaluateFaceAgainstTarget(descriptor, gallery, selectedMatchTarget, matchThreshold = this.MATCH_THRESHOLD) {
+  evaluateFaceAgainstTarget(descriptor, gallery, selectedMatchTarget, matchThreshold = this.MATCH_THRESHOLD, detScore = 1.0, minMatchScore = 0.0) {
     let targetPerson = null;
     if (selectedMatchTarget && selectedMatchTarget !== "auto" && selectedMatchTarget !== "unknown") {
       targetPerson = gallery.find(p => p.id === selectedMatchTarget) || null;
@@ -557,6 +690,9 @@ class NeuralFaceEngine {
     if (selectedMatchTarget === "unknown") {
       return { isFound: false, matchedPerson: null, targetPerson: null, distance: 1.0 };
     }
+
+    // Reject weak/blurry/helmeted face detections from falsely triggering a 100% GREEN match
+    const qualityOk = detScore >= minMatchScore;
 
     // Compare against all enrolled profiles to find closest and runner-up distances
     const scores = [];
@@ -581,10 +717,11 @@ class NeuralFaceEngine {
       if (!targetDesc || targetDist === Infinity) {
         return { isFound: false, matchedPerson: null, targetPerson, distance: 1.0 };
       }
-      // Must be the closest enrolled face AND within threshold with clear margin over runner-up
       const isClosest = best && best.person.id === targetPerson.id;
-      const clearMargin = !second || (second.dist - targetDist >= 0.06);
-      const isFound = isClosest && (targetDist <= this.STRICT_THRESHOLD || (targetDist <= matchThreshold && clearMargin));
+      const minStrictMargin = Math.min(0.04, this.MARGIN_THRESHOLD);
+      const strictMarginOk = !second || (second.dist - targetDist >= minStrictMargin);
+      const clearMargin = !second || (second.dist - targetDist >= this.MARGIN_THRESHOLD);
+      const isFound = qualityOk && isClosest && ((targetDist <= this.STRICT_THRESHOLD && strictMarginOk) || (targetDist <= matchThreshold && clearMargin));
       return {
         isFound,
         matchedPerson: isFound ? targetPerson : null,
@@ -595,8 +732,10 @@ class NeuralFaceEngine {
 
     // Auto-scan mode: return closest enrolled profile only when strictly matched & separated from others
     if (selectedMatchTarget === "auto" && best) {
-      const clearMargin = !second || (second.dist - best.dist >= 0.06);
-      const isFound = (best.dist <= this.STRICT_THRESHOLD) || (best.dist <= matchThreshold && clearMargin);
+      const minStrictMargin = Math.min(0.04, this.MARGIN_THRESHOLD);
+      const strictMarginOk = !second || (second.dist - best.dist >= minStrictMargin);
+      const clearMargin = !second || (second.dist - best.dist >= this.MARGIN_THRESHOLD);
+      const isFound = qualityOk && ((best.dist <= this.STRICT_THRESHOLD && strictMarginOk) || (best.dist <= matchThreshold && clearMargin));
       if (isFound) {
         return {
           isFound: true,
@@ -620,7 +759,7 @@ class CCTVVisionSearchApp {
     this.gallery = [];
     this.currentCamId = "cam-02";
     this.currentTime = 0;
-    this.isPlaying = true;
+    this.isPlaying = false;
     this.isCustomVideo = false;
     this.isLiveCamera = false;
     this.liveCameraStream = null;
@@ -629,6 +768,9 @@ class CCTVVisionSearchApp {
     this.customVideoDetections = [];
     this.lastCustomVideoDetectionTime = 0;
     this.lastScannedCustomTime = -1;
+    this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
+    this.liveMatchHold = null;
     this.cameraScanTimer = null;
     this.cameraScanBusy = false;
     this.cameraFrameCounter = 0;
@@ -644,22 +786,355 @@ class CCTVVisionSearchApp {
     // Detection & Sighting Store
     this.allSightings = [];
     this.filteredSightings = [];
-    this.minConfidence = 0.65;
+    this.minConfidence = 0.4;
     this.filterPersonId = "all";
+    this.searchQuery = "";
 
     // Viewport & Elements
     this.canvas = document.getElementById("cctv-viewport");
     this.ctx = this.canvas.getContext("2d");
+    this.liveCanvas = document.getElementById("live-cctv-viewport");
+    this.liveCtx = this.liveCanvas ? this.liveCanvas.getContext("2d") : null;
     this.videoElem = document.getElementById("cctv-video");
     this.detectedFaceCanvas = document.getElementById("detected-face-crop");
     this.detectedFaceCtx = this.detectedFaceCanvas.getContext("2d");
+    this.liveFaceCropCanvas = document.getElementById("live-face-crop");
+    this.liveFaceCropCtx = this.liveFaceCropCanvas ? this.liveFaceCropCanvas.getContext("2d") : null;
 
     this.lastFrameTimestamp = performance.now();
     this.animFrameId = null;
 
+    this.initAuth();
     this.initUI();
     this.initGalleryDatabase();
     this.startPlaybackLoop();
+  }
+
+  initAuth() {
+    const AUTH_SESSION_KEY = "cctv_officer_session";
+    const VALID_ID = "OFF-10482";
+    const VALID_PASS = "Vision@2026";
+    this.loadOfficersList();
+
+    const authScreen = document.getElementById("auth-screen");
+    const appShell = document.getElementById("app-shell");
+    const authForm = document.getElementById("auth-form");
+    const idInput = document.getElementById("auth-officer-id");
+    const passInput = document.getElementById("auth-password");
+    const errorBox = document.getElementById("auth-error-msg");
+    const togglePassBtn = document.getElementById("btn-toggle-password");
+    const fillDemoBtn = document.getElementById("btn-fill-demo");
+    const signOutBtn = document.getElementById("btn-sign-out");
+    const badgeElem = document.getElementById("officer-session-badge");
+
+    const showApp = (officerId) => {
+      if (badgeElem) badgeElem.innerText = officerId;
+      if (authScreen) authScreen.style.display = "none";
+      if (appShell) appShell.style.display = "flex";
+    };
+
+    const showLogin = () => {
+      if (appShell) appShell.style.display = "none";
+      if (authScreen) authScreen.style.display = "flex";
+      if (errorBox) {
+        errorBox.style.display = "none";
+        errorBox.innerText = "";
+      }
+      if (passInput) passInput.value = "";
+    };
+
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(AUTH_SESSION_KEY) || "null");
+      if (saved && saved.officerId) {
+        showApp(saved.officerId);
+      } else {
+        showLogin();
+      }
+    } catch (e) {
+      showLogin();
+    }
+
+    if (togglePassBtn && passInput) {
+      togglePassBtn.addEventListener("click", () => {
+        const nextType = passInput.type === "password" ? "text" : "password";
+        passInput.type = nextType;
+        togglePassBtn.classList.toggle("active", nextType === "text");
+      });
+    }
+
+    if (fillDemoBtn && idInput && passInput) {
+      fillDemoBtn.addEventListener("click", () => {
+        const activeOfficer = (this.officers || []).find(o => o.active) || { id: VALID_ID, password: VALID_PASS };
+        idInput.value = activeOfficer.id;
+        passInput.value = activeOfficer.password || VALID_PASS;
+        if (errorBox) errorBox.style.display = "none";
+      });
+    }
+
+    if (authForm) {
+      authForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const enteredId = (idInput ? idInput.value : "").trim().toUpperCase();
+        const enteredPass = passInput ? passInput.value : "";
+        const matchedOfficer = (this.officers || []).find(
+          o => (o.id || "").toUpperCase() === enteredId
+        );
+
+        if (matchedOfficer && !matchedOfficer.active) {
+          const fallbackOfficer = (this.officers || []).find(o => o.active);
+          if (errorBox) {
+            errorBox.innerText = fallbackOfficer
+              ? `Access for ${matchedOfficer.id} is disabled. Sign in with an active officer (e.g. ${fallbackOfficer.id}) to re-enable it in Settings.`
+              : `Access for ${matchedOfficer.id} is disabled. Enable it in Settings.`;
+            errorBox.style.display = "block";
+          }
+          return;
+        }
+
+        const expectedPass = matchedOfficer && matchedOfficer.password ? matchedOfficer.password : VALID_PASS;
+        if (matchedOfficer && enteredPass === expectedPass) {
+          try {
+            sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({
+              officerId: matchedOfficer.id,
+              signedInAt: new Date().toISOString()
+            }));
+          } catch (err) {}
+          if (errorBox) errorBox.style.display = "none";
+          showApp(matchedOfficer.id);
+        } else {
+          if (errorBox) {
+            errorBox.innerText = "Invalid Officer ID or password. Use OFF-10482 / Vision@2026.";
+            errorBox.style.display = "block";
+          }
+        }
+      });
+    }
+
+    if (signOutBtn) {
+      signOutBtn.addEventListener("click", () => {
+        try {
+          sessionStorage.removeItem(AUTH_SESSION_KEY);
+        } catch (err) {}
+        this.stopLiveCamera(false);
+        if (this.isCustomVideo && this.videoElem) {
+          this.videoElem.pause();
+        }
+        this.isPlaying = false;
+        showLogin();
+      });
+    }
+  }
+
+  loadOfficersList() {
+    const OFFICERS_KEY = "cctv_officers_access";
+    const defaults = [
+      { id: "OFF-10482", name: "Officer Name", password: "Vision@2026", active: true },
+      { id: "OFF-20931", name: "Officer Name", password: "Vision@2026", active: true },
+      { id: "OFF-30777", name: "Officer Name", password: "Vision@2026", active: false }
+    ];
+    try {
+      const stored = JSON.parse(localStorage.getItem(OFFICERS_KEY) || "null");
+      if (Array.isArray(stored) && stored.length > 0) {
+        if (!stored.some(o => o.active)) {
+          stored[0].active = true;
+        }
+        this.officers = stored;
+        return;
+      }
+    } catch (e) {}
+    this.officers = defaults;
+    this.saveOfficersList();
+  }
+
+  saveOfficersList() {
+    try {
+      localStorage.setItem("cctv_officers_access", JSON.stringify(this.officers || []));
+    } catch (e) {}
+  }
+
+  initOfficersSettings() {
+    if (!this.officers) this.loadOfficersList();
+    this.renderOfficersAccess();
+
+    const addBtn = document.getElementById("btn-add-officer");
+    const modal = document.getElementById("add-officer-modal");
+    const closeBtn = document.getElementById("btn-close-officer-modal");
+    const cancelBtn = document.getElementById("btn-cancel-officer");
+    const form = document.getElementById("add-officer-form");
+    const idInput = document.getElementById("new-officer-id");
+    const nameInput = document.getElementById("new-officer-name");
+    const passInput = document.getElementById("new-officer-pass");
+
+    const hideModal = () => {
+      if (modal) modal.style.display = "none";
+      if (form) form.reset();
+    };
+
+    if (addBtn && modal) {
+      addBtn.addEventListener("click", () => {
+        modal.style.display = "flex";
+        if (idInput) idInput.focus();
+      });
+    }
+    if (closeBtn) closeBtn.addEventListener("click", hideModal);
+    if (cancelBtn) cancelBtn.addEventListener("click", hideModal);
+
+    if (form) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const id = (idInput ? idInput.value : "").trim().toUpperCase();
+        const name = (nameInput ? nameInput.value : "").trim() || "Officer Name";
+        const password = (passInput ? passInput.value : "").trim() || "Vision@2026";
+        if (!id) return;
+
+        const existing = this.officers.find(o => o.id.toUpperCase() === id);
+        if (existing) {
+          existing.name = name;
+          existing.password = password;
+          existing.active = true;
+        } else {
+          this.officers.push({ id, name, password, active: true });
+        }
+        this.saveOfficersList();
+        this.renderOfficersAccess();
+        hideModal();
+      });
+    }
+  }
+
+  renderOfficersAccess() {
+    const container = document.getElementById("officers-list");
+    if (!container) return;
+    container.innerHTML = "";
+
+    (this.officers || []).forEach((officer) => {
+      const initials = (officer.id || "OF").replace(/[^A-Z0-9]/gi, "").slice(0, 2).toUpperCase() || "OF";
+      const row = document.createElement("div");
+      row.className = "officer-row";
+      row.innerHTML = `
+        <div class="officer-left">
+          <div class="officer-avatar">${initials}</div>
+          <div class="officer-meta">
+            <span class="officer-id">${officer.id}</span>
+            <span class="officer-name">${officer.name || "Officer Name"}</span>
+          </div>
+        </div>
+        <div class="officer-actions">
+          <span class="officer-status-pill ${officer.active ? "active" : "disabled"}">${officer.active ? "Active" : "Disabled"}</span>
+          <button type="button" class="btn-officer-toggle">${officer.active ? "Disable" : "Enable"}</button>
+        </div>
+      `;
+
+      const toggleBtn = row.querySelector(".btn-officer-toggle");
+      if (toggleBtn) {
+        toggleBtn.addEventListener("click", () => {
+          const activeCount = (this.officers || []).filter(o => o.active).length;
+          if (officer.active && activeCount <= 1) {
+            alert("At least one officer must stay active so you can sign in to this device.");
+            return;
+          }
+          officer.active = !officer.active;
+          this.saveOfficersList();
+          this.renderOfficersAccess();
+        });
+      }
+      container.appendChild(row);
+    });
+  }
+
+  initRecognitionSettings() {
+    const REC_KEY = "cctv_recognition_settings";
+    const defaults = { strict: 0.46, video: 0.52, live: 0.58, margin: 0.06 };
+
+    const sliders = {
+      strict: document.getElementById("rec-strict-slider"),
+      video: document.getElementById("rec-video-slider"),
+      live: document.getElementById("rec-live-slider"),
+      margin: document.getElementById("rec-margin-slider")
+    };
+    const vals = {
+      strict: document.getElementById("rec-strict-val"),
+      video: document.getElementById("rec-video-val"),
+      live: document.getElementById("rec-live-val"),
+      margin: document.getElementById("rec-margin-val")
+    };
+    const saveBtn = document.getElementById("btn-save-recognition");
+    const resetBtn = document.getElementById("btn-reset-recognition");
+    const statusBadge = document.getElementById("rec-save-status");
+
+    const applyToEngine = (cfg) => {
+      if (!this.neuralEngine) return;
+      this.neuralEngine.STRICT_THRESHOLD = cfg.strict;
+      this.neuralEngine.MATCH_THRESHOLD = cfg.video;
+      this.neuralEngine.LIVE_CAMERA_THRESHOLD = cfg.live;
+      this.neuralEngine.MARGIN_THRESHOLD = cfg.margin;
+    };
+
+    const syncUI = (cfg) => {
+      ["strict", "video", "live", "margin"].forEach((k) => {
+        const num = Number(cfg[k]);
+        if (sliders[k]) sliders[k].value = num.toFixed(2);
+        if (vals[k]) vals[k].innerText = num.toFixed(2);
+      });
+    };
+
+    let current = { ...defaults };
+    try {
+      const stored = JSON.parse(localStorage.getItem(REC_KEY) || "null");
+      if (stored && typeof stored === "object") {
+        current = {
+          strict: Number.isFinite(Number(stored.strict)) ? Number(stored.strict) : defaults.strict,
+          video: Number.isFinite(Number(stored.video)) ? Number(stored.video) : defaults.video,
+          live: Number.isFinite(Number(stored.live)) ? Number(stored.live) : defaults.live,
+          margin: Number.isFinite(Number(stored.margin)) ? Number(stored.margin) : defaults.margin
+        };
+      }
+    } catch (e) {}
+
+    applyToEngine(current);
+    syncUI(current);
+
+    ["strict", "video", "live", "margin"].forEach((k) => {
+      if (sliders[k] && vals[k]) {
+        sliders[k].addEventListener("input", () => {
+          vals[k].innerText = Number(sliders[k].value).toFixed(2);
+          if (statusBadge) statusBadge.style.display = "none";
+        });
+      }
+    });
+
+    if (saveBtn) {
+      saveBtn.addEventListener("click", () => {
+        const nextCfg = {
+          strict: sliders.strict ? Number(sliders.strict.value) : defaults.strict,
+          video: sliders.video ? Number(sliders.video.value) : defaults.video,
+          live: sliders.live ? Number(sliders.live.value) : defaults.live,
+          margin: sliders.margin ? Number(sliders.margin.value) : defaults.margin
+        };
+        applyToEngine(nextCfg);
+        try {
+          localStorage.setItem(REC_KEY, JSON.stringify(nextCfg));
+        } catch (e) {}
+        if (statusBadge) {
+          statusBadge.style.display = "inline-flex";
+          setTimeout(() => { statusBadge.style.display = "none"; }, 2200);
+        }
+      });
+    }
+
+    if (resetBtn) {
+      resetBtn.addEventListener("click", () => {
+        syncUI(defaults);
+        applyToEngine(defaults);
+        try {
+          localStorage.setItem(REC_KEY, JSON.stringify(defaults));
+        } catch (e) {}
+        if (statusBadge) {
+          statusBadge.style.display = "inline-flex";
+          setTimeout(() => { statusBadge.style.display = "none"; }, 2200);
+        }
+      });
+    }
   }
 
   // --- Database Synchronization (REST API + LocalStorage) ---
@@ -741,32 +1216,36 @@ class CCTVVisionSearchApp {
     // Refresh Target Matcher Selector
     this.updateTargetSelector();
 
-    // Refresh Filter Dropdown
+    // Refresh Filter Dropdown (if present)
     const filterSelect = document.getElementById("filter-person");
-    filterSelect.innerHTML = `<option value="all">All Enrolled Persons</option>`;
-    this.gallery.forEach(p => {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.innerText = p.name;
-      filterSelect.appendChild(opt);
-    });
+    if (filterSelect) {
+      filterSelect.innerHTML = `<option value="all">All Enrolled Persons</option>`;
+      this.gallery.forEach(p => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.innerText = p.name;
+        filterSelect.appendChild(opt);
+      });
+    }
 
     this.renderGalleryCards();
     this.runInitialBatchIndexing();
     this.renderTimelineTracks();
+    this.renderCommandDashboard();
   }
 
   updateTargetSelector() {
     const targetSelects = [
       document.getElementById("match-target-selector"),
-      document.getElementById("clip-bar-target-select")
+      document.getElementById("clip-bar-target-select"),
+      document.getElementById("live-target-selector")
     ];
 
     targetSelects.forEach(targetSelect => {
       if (!targetSelect) return;
 
       targetSelect.innerHTML = `
-        <option value="auto">⚡ Auto-Scan All Enrolled Profiles</option>
+        <option value="auto">-- Select Target Person --</option>
       `;
 
       this.gallery.forEach(p => {
@@ -785,20 +1264,32 @@ class CCTVVisionSearchApp {
     });
   }
 
+  resetTargetToDefault() {
+    this.selectedMatchTarget = "auto";
+    this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
+    this.liveMatchHold = null;
+    ["match-target-selector", "clip-bar-target-select", "live-target-selector"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.value = "auto";
+    });
+    this.renderGalleryCards();
+    this.syncLiveCameraStandbyUI();
+  }
+
   selectTargetProfile(personId) {
     this.selectedMatchTarget = personId;
+    this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
 
-    // Update target select dropdowns
+    // Update target select dropdowns (stay on current Personnel tab without redirecting to Investigation)
     const s1 = document.getElementById("match-target-selector");
     if (s1) s1.value = personId;
     const s2 = document.getElementById("clip-bar-target-select");
     if (s2) s2.value = personId;
-
-    // Switch to tab 1 (Investigation Dashboard) so user sees the video & inspector
-    const tab1Btn = document.querySelector("[data-tab='tab-investigation']");
-    if (tab1Btn) {
-      tab1Btn.click();
-    }
+    const s3 = document.getElementById("live-target-selector");
+    if (s3) s3.value = personId;
+    this.syncLiveCameraStandbyUI();
 
     // Pre-warm target profile photo vector
     const person = this.gallery.find(p => p.id === personId);
@@ -806,6 +1297,7 @@ class CCTVVisionSearchApp {
       this.photoMatcher.ensureProfileVector(person);
     }
 
+    this.liveMatchHold = null;
     this.renderGalleryCards();
   }
 
@@ -831,17 +1323,133 @@ class CCTVVisionSearchApp {
   }
 
   initUI() {
-    // Tab Switching
+    // Formatted Header Date
+    const dateBadge = document.getElementById("header-date-badge");
+    if (dateBadge) {
+      const now = new Date();
+      const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+      dateBadge.innerText = `${String(now.getDate()).padStart(2, "0")} ${months[now.getMonth()]} ${now.getFullYear()}`;
+    }
+
+    const sidebar = document.getElementById("app-sidebar");
+    const backdrop = document.getElementById("sidebar-backdrop");
+    const closeSidebar = () => {
+      if (sidebar) sidebar.classList.remove("sidebar-open");
+      if (backdrop) backdrop.classList.remove("active");
+    };
+
+    const mobileMenuBtn = document.getElementById("btn-mobile-menu");
+    if (mobileMenuBtn) {
+      mobileMenuBtn.addEventListener("click", () => {
+        if (sidebar) sidebar.classList.toggle("sidebar-open");
+        if (backdrop) backdrop.classList.toggle("active");
+      });
+    }
+    if (backdrop) {
+      backdrop.addEventListener("click", closeSidebar);
+    }
+
+    const modelsPill = document.getElementById("models-status-pill");
+    if (modelsPill && !this.neuralEngine.isReady) {
+      modelsPill.innerText = "Loading models...";
+    }
+
+    const switchToTab = (tabId, titleText) => {
+      document.querySelectorAll(".nav-tab").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+
+      const matchingBtn = document.querySelector(`.nav-tab[data-tab="${tabId}"]`);
+      if (matchingBtn) matchingBtn.classList.add("active");
+      const targetPane = document.getElementById(tabId);
+      if (targetPane) targetPane.classList.add("active");
+
+      const pageTitle = document.getElementById("top-page-title");
+      if (pageTitle && titleText) pageTitle.innerText = titleText;
+      closeSidebar();
+    };
+
+    // Sidebar Tab Switching
     document.querySelectorAll(".nav-tab").forEach(tabBtn => {
       tabBtn.addEventListener("click", () => {
-        document.querySelectorAll(".nav-tab").forEach(b => b.classList.remove("active"));
-        document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
-
-        tabBtn.classList.add("active");
         const targetId = tabBtn.getAttribute("data-tab");
-        document.getElementById(targetId).classList.add("active");
+        if (!targetId) return;
+        const preserveTarget = !!this._preserveTargetOnTabSwitch;
+        this._preserveTargetOnTabSwitch = false;
+
+        if (targetId !== "tab-live-camera" && this.isLiveCamera) {
+          this.stopLiveCamera(true);
+        }
+
+        if ((targetId === "tab-investigation" || targetId === "tab-live-camera") && !preserveTarget) {
+          this.resetTargetToDefault();
+          if (targetId === "tab-investigation" && this.isCustomVideo) {
+            this.videoElem.pause();
+            this.isPlaying = false;
+            const playBtn = document.getElementById("btn-toggle-play");
+            if (playBtn) playBtn.innerText = "Play";
+          }
+        }
+
+        const title = tabBtn.getAttribute("data-title") || tabBtn.innerText.trim();
+        switchToTab(targetId, title);
+        const modeEl = document.getElementById("current-mode-label");
+        if (targetId === "tab-live-camera") {
+          if (modeEl) modeEl.innerText = "LIVE CAMERA VERIFICATION";
+          this.syncLiveCameraStandbyUI();
+          if (!this.isLiveCamera) this.startLiveCamera();
+        } else if (modeEl && !this.isLiveCamera) {
+          modeEl.innerText = this.isCustomVideo
+            ? `ANALYZING USER CLIP: ${(this.customVideoFileName || "").slice(0, 20)}`
+            : "HISTORICAL CCTV ARCHIVE";
+        }
       });
     });
+
+    // Open Investigation button on Command Dashboard
+    const openInvBtn = document.getElementById("btn-open-investigation");
+    if (openInvBtn) {
+      openInvBtn.addEventListener("click", () => {
+        const invNav = document.querySelector(".nav-tab[data-tab='tab-investigation']");
+        if (invNav) invNav.click();
+      });
+    }
+
+    // Interactive 2x2 Camera Wall Tiles
+    document.querySelectorAll(".camera-tile").forEach(tile => {
+      const openTile = () => {
+        const cam = tile.getAttribute("data-cam");
+        if (cam === "webcam") {
+          switchToTab("tab-live-camera", "Live camera: laptop webcam");
+          this.syncLiveCameraStandbyUI();
+          if (!this.isLiveCamera) this.startLiveCamera();
+        } else if (cam && CAMERAS[cam]) {
+          switchToTab("tab-investigation", "Investigation");
+          const camSel = document.getElementById("cam-selector");
+          if (camSel) {
+            camSel.value = cam;
+            camSel.dispatchEvent(new Event("change"));
+          }
+        }
+      };
+      tile.addEventListener("click", openTile);
+      tile.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openTile();
+        }
+      });
+    });
+
+    // Global Search Bar (name, badge or camera)
+    const searchInput = document.getElementById("dashboard-search-input");
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        this.searchQuery = (e.target.value || "").trim().toLowerCase();
+        this.applyFilters();
+        this.renderGalleryCards();
+        this.renderCommandDashboard();
+      });
+    }
 
     // Camera Selector
     const camSelect = document.getElementById("cam-selector");
@@ -850,6 +1458,8 @@ class CCTVVisionSearchApp {
       this.isCustomVideo = false;
       this.customVideoDetections = [];
       this.lastCustomVideoDetectionTime = 0;
+      this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
       this.currentCamId = e.target.value;
       this.currentTime = 0;
       document.getElementById("current-cam-badge").innerText = CAMERAS[this.currentCamId].name;
@@ -857,19 +1467,33 @@ class CCTVVisionSearchApp {
       this.renderTimelineTracks();
     });
 
-    // Match Target Selectors (Action Bar + Player Header)
+    // Match Target Selectors (Action Bar + Player Header + Live Camera Page)
     const targetSelect = document.getElementById("match-target-selector");
     const clipBarSelect = document.getElementById("clip-bar-target-select");
+    const liveTargetSelect = document.getElementById("live-target-selector");
 
     const onTargetChange = (val) => {
       this.selectedMatchTarget = val;
+      this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
+      this.liveMatchHold = null;
       if (targetSelect && targetSelect.value !== val) targetSelect.value = val;
       if (clipBarSelect && clipBarSelect.value !== val) clipBarSelect.value = val;
+      if (liveTargetSelect && liveTargetSelect.value !== val) liveTargetSelect.value = val;
       const person = this.gallery.find(p => p.id === val);
       if (person) {
         this.photoMatcher.ensureProfileVector(person);
       }
       this.renderGalleryCards();
+      this.syncLiveCameraStandbyUI();
+
+      if (this.isCustomVideo && val && val !== "auto" && val !== "unknown") {
+        this.isPlaying = true;
+        const playBtn = document.getElementById("btn-toggle-play");
+        if (playBtn) playBtn.innerText = "Pause";
+        this.videoElem.play().catch(() => {});
+        this.startVideoScanLoop();
+      }
     };
 
     if (targetSelect) {
@@ -878,20 +1502,43 @@ class CCTVVisionSearchApp {
     if (clipBarSelect) {
       clipBarSelect.addEventListener("change", (e) => onTargetChange(e.target.value));
     }
+    if (liveTargetSelect) {
+      liveTargetSelect.addEventListener("change", (e) => onTargetChange(e.target.value));
+    }
 
-    // Quick Sample Feed Buttons
-    document.getElementById("btn-quick-sample-lab").addEventListener("click", () => {
-      camSelect.value = "cam-02";
-      camSelect.dispatchEvent(new Event("change"));
-    });
-    document.getElementById("btn-quick-sample-lobby").addEventListener("click", () => {
-      camSelect.value = "cam-01";
-      camSelect.dispatchEvent(new Event("change"));
-    });
-    document.getElementById("btn-quick-sample-vault").addEventListener("click", () => {
-      camSelect.value = "cam-03";
-      camSelect.dispatchEvent(new Event("change"));
-    });
+    const liveCamToggleBtn = document.getElementById("btn-live-cam-toggle");
+    if (liveCamToggleBtn) {
+      liveCamToggleBtn.addEventListener("click", () => {
+        if (this.isLiveCamera) {
+          this.stopLiveCamera(true);
+        } else {
+          this.startLiveCamera();
+        }
+      });
+    }
+
+    // Quick Sample Feed Buttons (optional)
+    const sampleLabBtn = document.getElementById("btn-quick-sample-lab");
+    if (sampleLabBtn) {
+      sampleLabBtn.addEventListener("click", () => {
+        camSelect.value = "cam-02";
+        camSelect.dispatchEvent(new Event("change"));
+      });
+    }
+    const sampleLobbyBtn = document.getElementById("btn-quick-sample-lobby");
+    if (sampleLobbyBtn) {
+      sampleLobbyBtn.addEventListener("click", () => {
+        camSelect.value = "cam-01";
+        camSelect.dispatchEvent(new Event("change"));
+      });
+    }
+    const sampleVaultBtn = document.getElementById("btn-quick-sample-vault");
+    if (sampleVaultBtn) {
+      sampleVaultBtn.addEventListener("click", () => {
+        camSelect.value = "cam-03";
+        camSelect.dispatchEvent(new Event("change"));
+      });
+    }
 
     // Direct Video Clip Insertion Button
     const directClipInput = document.getElementById("direct-clip-input");
@@ -930,6 +1577,8 @@ class CCTVVisionSearchApp {
 
     document.getElementById("btn-reset-video").addEventListener("click", () => {
       this.currentTime = 0;
+      this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
       if (this.isCustomVideo) {
         this.videoElem.currentTime = 0;
       }
@@ -946,64 +1595,27 @@ class CCTVVisionSearchApp {
       }
     });
 
-    // Filters
+    // Filters (if present)
     const confSlider = document.getElementById("filter-confidence");
-    confSlider.addEventListener("input", (e) => {
-      this.minConfidence = parseFloat(e.target.value);
-      document.getElementById("conf-val").innerText = `${Math.round(this.minConfidence * 100)}%`;
-      this.applyFilters();
-    });
-
-    const personFilter = document.getElementById("filter-person");
-    personFilter.addEventListener("change", (e) => {
-      this.filterPersonId = e.target.value;
-      this.applyFilters();
-    });
-
-    // Reset Gallery Button
-    const resetGalleryBtn = document.getElementById("btn-reset-gallery");
-    if (resetGalleryBtn) {
-      resetGalleryBtn.addEventListener("click", () => {
-        this.resetGalleryToDefault();
+    if (confSlider) {
+      confSlider.addEventListener("input", (e) => {
+        this.minConfidence = parseFloat(e.target.value);
+        const confVal = document.getElementById("conf-val");
+        if (confVal) confVal.innerText = `${Math.round(this.minConfidence * 100)}%`;
+        this.applyFilters();
       });
     }
 
-    // Batch Processing Config Controls
-    const fpsSlider = document.getElementById("sampling-fps");
-    fpsSlider.addEventListener("input", (e) => {
-      document.getElementById("sampling-fps-display").innerText = `${e.target.value} FPS`;
-    });
-
-    const qualSlider = document.getElementById("quality-threshold");
-    qualSlider.addEventListener("input", (e) => {
-      document.getElementById("quality-val").innerText = `${e.target.value} Score`;
-    });
-
-    // Video Source Toggle in Tab 2
-    document.querySelectorAll("input[name='video-src-type']").forEach(radio => {
-      radio.addEventListener("change", (e) => {
-        const dropzone = document.getElementById("custom-file-upload-box");
-        if (e.target.value === "custom") {
-          dropzone.style.display = "block";
-        } else {
-          dropzone.style.display = "none";
-          this.isCustomVideo = false;
-        }
+    const personFilter = document.getElementById("filter-person");
+    if (personFilter) {
+      personFilter.addEventListener("change", (e) => {
+        this.filterPersonId = e.target.value;
+        this.applyFilters();
       });
-    });
+    }
 
-    // Custom File Input in Tab 2
-    const fileInput = document.getElementById("video-file-input");
-    fileInput.addEventListener("change", (e) => {
-      if (e.target.files && e.target.files[0]) {
-        this.loadCustomVideoClip(e.target.files[0]);
-      }
-    });
-
-    // Run Batch Pipeline Button
-    document.getElementById("btn-run-batch-pipeline").addEventListener("click", () => {
-      this.executeBatchPipeline();
-    });
+    this.initRecognitionSettings();
+    this.initOfficersSettings();
 
     // Enrollment Modal & Photo Upload Preview
     const modal = document.getElementById("enroll-modal");
@@ -1057,15 +1669,36 @@ class CCTVVisionSearchApp {
     this.customVideoDetections = [];
     this.lastCustomVideoDetectionTime = 0;
     this.lastScannedCustomTime = -1;
+    this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
     this.videoElem.load();
-    this.videoElem.play().catch(e => console.log("Autoplay waiting for user gesture:", e));
-    this.isPlaying = true;
+    this.videoElem.onended = () => {
+      if (this.isCustomVideo) {
+        this.isPlaying = false;
+        const btn = document.getElementById("btn-toggle-play");
+        if (btn) btn.innerText = "Play";
+        if (this.videoElem.duration) {
+          this.currentTime = this.videoElem.duration;
+          this.updateScrubber();
+        }
+      }
+    };
+    const hasTarget = !!(this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown");
+    const playBtn = document.getElementById("btn-toggle-play");
 
     document.getElementById("current-cam-badge").innerText = `INSERTED CLIP: ${file.name.slice(0, 24)}`;
     document.getElementById("current-mode-label").innerText = `ANALYZING USER CLIP: ${file.name.slice(0, 20)}`;
     document.getElementById("insp-cam-source").innerText = file.name.slice(0, 24);
-    const playBtn = document.getElementById("btn-toggle-play");
-    if (playBtn) playBtn.innerText = "Pause";
+
+    if (hasTarget) {
+      this.videoElem.play().catch(e => console.log("Autoplay waiting for user gesture:", e));
+      this.isPlaying = true;
+      if (playBtn) playBtn.innerText = "Pause";
+    } else {
+      this.videoElem.pause();
+      this.isPlaying = false;
+      if (playBtn) playBtn.innerText = "Play";
+    }
 
     this.videoElem.onloadedmetadata = () => {
       const dur = Math.round(this.videoElem.duration);
@@ -1076,12 +1709,14 @@ class CCTVVisionSearchApp {
     const hudElem = document.getElementById("hud-detection-label");
     if (hudElem) {
       hudElem.className = "hud-bottom-left";
-      hudElem.innerText = `VIDEO LOADED: LOADING NEURAL FACE ENGINE...`;
+      hudElem.innerText = hasTarget
+        ? "VIDEO LOADED: LOADING NEURAL FACE ENGINE..."
+        : "VIDEO READY: CHOOSE A TARGET ABOVE TO START";
     }
 
     await this.neuralEngine.ensureLoaded();
     await this.neuralEngine.prewarmGallery(this.gallery);
-    if (this.isCustomVideo) {
+    if (this.isCustomVideo && this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
       this.startVideoScanLoop();
     }
   }
@@ -1113,6 +1748,8 @@ class CCTVVisionSearchApp {
       this.stopLiveCamera(false);
       this.liveCameraStream = stream;
       this.isCustomVideo = false;
+      this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
       this.isLiveCamera = true;
       this.isPlaying = true;
       this.liveCameraDetections = [];
@@ -1130,13 +1767,24 @@ class CCTVVisionSearchApp {
         `;
       }
 
+      const liveToggleBtn = document.getElementById("btn-live-cam-toggle");
+      if (liveToggleBtn) {
+        liveToggleBtn.classList.add("active");
+        liveToggleBtn.innerText = "Stop camera";
+      }
+      const liveStatusPill = document.getElementById("live-cam-status-pill");
+      if (liveStatusPill) {
+        liveStatusPill.className = "live-cam-status-pill on";
+        liveStatusPill.innerText = "Camera on: Laptop webcam";
+      }
+
       document.getElementById("current-cam-badge").innerText = "LIVE CAMERA: LAPTOP WEBCAM";
       document.getElementById("current-mode-label").innerText = "LIVE LAPTOP CAMERA VERIFICATION";
       document.getElementById("insp-cam-source").innerText = "LAPTOP CAMERA (LIVE)";
       const playBtn = document.getElementById("btn-toggle-play");
       if (playBtn) playBtn.innerText = "Pause";
 
-      const hudTopLeft = document.querySelector(".hud-top-left");
+      const hudTopLeft = document.querySelector("#tab-investigation .hud-top-left");
       if (hudTopLeft) {
         hudTopLeft.innerHTML = `<span class="rec-dot"></span> REC [LIVE CAMERA]<div class="hud-sub">FPS: <span id="hud-fps">30</span> | ENGINE: NEURAL_128D</div>`;
       }
@@ -1146,6 +1794,7 @@ class CCTVVisionSearchApp {
       if (this.isLiveCamera) {
         this.startVideoScanLoop();
       }
+      this.renderCommandDashboard();
     } catch (err) {
       console.error("Webcam access error:", err);
       this.stopLiveCamera(false);
@@ -1153,6 +1802,221 @@ class CCTVVisionSearchApp {
         hudElem.className = "hud-bottom-left status-notfound";
         hudElem.innerText = `CAMERA ERROR: ${err.message || "Permission denied or camera not found"}`;
       }
+      const liveHud = document.getElementById("live-hud-label");
+      if (liveHud) {
+        liveHud.className = "live-hud-status";
+        liveHud.innerText = `CAMERA ERROR: ${err.message || "Permission denied or camera not found"}`;
+      }
+    }
+  }
+
+  syncLiveCameraStandbyUI() {
+    if (this.isLiveCamera) return;
+    const cachedCount = this.gallery.filter(p => this.neuralEngine.getCachedDescriptor(p)).length;
+    let person = null;
+    if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
+      person = this.gallery.find(p => p.id === this.selectedMatchTarget) || null;
+    }
+
+    this.updateLiveCameraInspector({
+      isAuthorized: false,
+      person,
+      normBox: null,
+      distVal: null,
+      cachedCount
+    });
+
+    const liveHud = document.getElementById("live-hud-label");
+    if (liveHud) {
+      liveHud.className = "live-hud-status";
+      liveHud.innerText = "STANDBY: CLICK START CAMERA";
+    }
+    const liveTracklets = document.getElementById("live-tracklet-counter");
+    if (liveTracklets) {
+      liveTracklets.innerText = "TRACKLETS: 0";
+    }
+  }
+
+  updateLiveCameraInspector(info) {
+    const refImg = document.getElementById("live-enrolled-ref");
+    const camFrame = document.getElementById("live-face-cam-frame");
+    const pill = document.getElementById("live-insp-pill");
+    const distEl = document.getElementById("live-insp-dist");
+    const nameEl = document.getElementById("live-insp-name");
+    const metaEl = document.getElementById("live-insp-meta");
+    const dbEl = document.getElementById("live-insp-db");
+    if (!pill || !nameEl) return;
+
+    const isAuth = !!(info && info.isAuthorized);
+    const p = info ? info.person : null;
+
+    if (camFrame) {
+      camFrame.className = `live-face-frame ${isAuth ? "found" : "denied"}`;
+    }
+
+    if (this.liveFaceCropCanvas && this.liveFaceCropCtx) {
+      const drawTargetFace = (cvs, ctx, borderColor) => {
+        ctx.fillStyle = "#0b1120";
+        ctx.fillRect(0, 0, cvs.width, cvs.height);
+        if (info && info.normBox && this.videoElem && this.videoElem.readyState >= 2) {
+          try {
+            const vw = this.videoElem.videoWidth || 640;
+            const vh = this.videoElem.videoHeight || 480;
+            const nb = info.normBox;
+            const padW = nb.width * 0.2;
+            const padH = nb.height * 0.2;
+            const sx = Math.max(0, (nb.x - padW) * vw);
+            const sy = Math.max(0, (nb.y - padH) * vh);
+            const sw = Math.min(vw - sx, (nb.width + padW * 2) * vw);
+            const sh = Math.min(vh - sy, (nb.height + padH * 2) * vh);
+            if (sw > 4 && sh > 4) {
+              ctx.drawImage(this.videoElem, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
+            }
+          } catch (e) {}
+        }
+        if (borderColor) {
+          ctx.strokeStyle = borderColor;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(3, 3, cvs.width - 6, cvs.height - 6);
+        }
+      };
+
+      drawTargetFace(this.liveFaceCropCanvas, this.liveFaceCropCtx, null);
+      const botCvs = document.getElementById("live-bot-face-crop");
+      if (botCvs) {
+        drawTargetFace(botCvs, botCvs.getContext("2d"), isAuth ? "#10b981" : "#ef4444");
+      }
+    }
+
+    const botCircle = document.getElementById("live-bot-circle");
+    const botScore = document.getElementById("live-bot-match-score");
+    const botPill = document.getElementById("live-bot-status-pill");
+    const botDist = document.getElementById("live-bot-distance");
+    const botDetLabel = document.getElementById("live-bot-det-label");
+    const botBadge = document.getElementById("live-bot-badge");
+    const botRefImg = document.getElementById("live-bot-ref-img");
+    const botName = document.getElementById("live-bot-enrolled-name");
+    const botDept = document.getElementById("live-bot-enrolled-dept");
+    const botClearance = document.getElementById("live-bot-enrolled-clearance");
+    const ready = info && info.cachedCount !== undefined ? info.cachedCount : 0;
+
+    if (isAuth && p) {
+      pill.className = "bridge-status-pill green";
+      pill.innerText = "TARGET FOUND (100%)";
+      if (distEl) distEl.innerText = info.distVal ? `Dist: ${info.distVal}` : "Match";
+      if (refImg) {
+        refImg.style.display = "block";
+        if (refImg.getAttribute("data-ref-key") !== p.id) {
+          refImg.src = p.photo;
+          refImg.setAttribute("data-ref-key", p.id);
+        }
+      }
+      nameEl.innerText = p.name;
+      if (metaEl) metaEl.innerText = `${p.dept} | Badge ${p.badge} | ${p.clearance}`;
+
+      if (botCircle) botCircle.className = "bridge-metric-circle";
+      if (botScore) botScore.innerText = "100%";
+      if (botPill) {
+        botPill.className = "bridge-status-pill green";
+        botPill.innerText = "TARGET FOUND (100%)";
+      }
+      if (botDist) botDist.innerText = info.distVal ? `Dist: ${info.distVal} (Neural Match | DB ${ready}/${this.gallery.length})` : `Match | DB ${ready}/${this.gallery.length}`;
+      if (botDetLabel) botDetLabel.innerText = `TARGET FOUND: ${p.name}`;
+      if (botBadge) botBadge.innerText = p.badge;
+      if (botRefImg) {
+        botRefImg.style.display = "block";
+        if (botRefImg.getAttribute("data-ref-key") !== p.id) {
+          botRefImg.src = p.photo;
+          botRefImg.setAttribute("data-ref-key", p.id);
+        }
+      }
+      if (botName) botName.innerText = p.name;
+      if (botDept) botDept.innerText = p.dept;
+      if (botClearance) botClearance.innerText = p.clearance;
+    } else {
+      pill.className = "bridge-status-pill red";
+      pill.innerText = "NOT FOUND (0%)";
+      if (distEl) distEl.innerText = info && info.distVal ? `Dist: ${info.distVal}` : "Dist: —";
+
+      if (botCircle) botCircle.className = "bridge-metric-circle denied";
+      if (botScore) botScore.innerText = "0%";
+      if (botPill) {
+        botPill.className = "bridge-status-pill red";
+        botPill.innerText = "NOT FOUND (0%)";
+      }
+      if (botDist) botDist.innerText = info && info.distVal ? `Dist: ${info.distVal} (No Match | DB ${ready}/${this.gallery.length})` : `Scanning (DB ${ready}/${this.gallery.length})`;
+
+      if (p) {
+        if (refImg) {
+          refImg.style.display = "block";
+          if (refImg.getAttribute("data-ref-key") !== p.id) {
+            refImg.src = p.photo;
+            refImg.setAttribute("data-ref-key", p.id);
+          }
+        }
+        nameEl.innerText = p.name;
+        if (metaEl) metaEl.innerText = `${p.dept} | Badge ${p.badge} | ${p.clearance}`;
+
+        if (botDetLabel) botDetLabel.innerText = `NOT FOUND: ${p.name}`;
+        if (botBadge) botBadge.innerText = p.badge;
+        if (botRefImg) {
+          botRefImg.style.display = "block";
+          if (botRefImg.getAttribute("data-ref-key") !== p.id) {
+            botRefImg.src = p.photo;
+            botRefImg.setAttribute("data-ref-key", p.id);
+          }
+        }
+        if (botName) botName.innerText = `${p.name} (NOT FOUND)`;
+        if (botDept) botDept.innerText = p.dept;
+        if (botClearance) botClearance.innerText = p.clearance;
+      } else if (this.selectedMatchTarget === "unknown") {
+        if (refImg) {
+          refImg.style.display = "block";
+          if (refImg.getAttribute("data-ref-key") !== "__unknown__") {
+            refImg.src = createCustomAvatar("?", "#ef4444");
+            refImg.setAttribute("data-ref-key", "__unknown__");
+          }
+        }
+        nameEl.innerText = "Target Not Found";
+        if (metaEl) metaEl.innerText = "Select an enrolled target profile";
+
+        if (botDetLabel) botDetLabel.innerText = "NOT FOUND (0%)";
+        if (botBadge) botBadge.innerText = "NONE";
+        if (botRefImg) {
+          botRefImg.style.display = "block";
+          if (botRefImg.getAttribute("data-ref-key") !== "__unknown__") {
+            botRefImg.src = createCustomAvatar("?", "#ef4444");
+            botRefImg.setAttribute("data-ref-key", "__unknown__");
+          }
+        }
+        if (botName) botName.innerText = "Target Not Found";
+        if (botDept) botDept.innerText = "Security Alert Triggered";
+        if (botClearance) botClearance.innerText = "Restricted Area Breach";
+      } else {
+        // No target selected yet (Auto-scan standby): keep Enrolled Reference blank/hidden
+        if (refImg) {
+          refImg.style.display = "none";
+          refImg.removeAttribute("src");
+          refImg.removeAttribute("data-ref-key");
+        }
+        nameEl.innerText = "No target selected";
+        if (metaEl) metaEl.innerText = "Choose a target above to view enrolled profile";
+
+        if (botDetLabel) botDetLabel.innerText = this.isLiveCamera ? "SCANNING ALL ENROLLED..." : "STANDBY: CHOOSE TARGET";
+        if (botBadge) botBadge.innerText = "AUTO";
+        if (botRefImg) {
+          botRefImg.style.display = "none";
+          botRefImg.removeAttribute("src");
+          botRefImg.removeAttribute("data-ref-key");
+        }
+        if (botName) botName.innerText = "No target selected";
+        if (botDept) botDept.innerText = "Select a target from the dropdown above";
+        if (botClearance) botClearance.innerText = "Standby";
+      }
+    }
+
+    if (dbEl) {
+      dbEl.innerText = `DB ${ready}/${this.gallery.length} faces ready`;
     }
   }
 
@@ -1176,6 +2040,7 @@ class CCTVVisionSearchApp {
     this.isLiveCamera = false;
     this.liveCameraDetections = [];
     this.lastCameraDetectionTime = 0;
+    this.liveMatchHold = null;
 
     const liveCamBtn = document.getElementById("btn-live-camera");
     if (liveCamBtn) {
@@ -1186,7 +2051,19 @@ class CCTVVisionSearchApp {
       `;
     }
 
-    const hudTopLeft = document.querySelector(".hud-top-left");
+    const liveToggleBtn = document.getElementById("btn-live-cam-toggle");
+    if (liveToggleBtn) {
+      liveToggleBtn.classList.remove("active");
+      liveToggleBtn.innerText = "Start camera";
+    }
+    const liveStatusPill = document.getElementById("live-cam-status-pill");
+    if (liveStatusPill) {
+      liveStatusPill.className = "live-cam-status-pill off";
+      liveStatusPill.innerText = "Camera off: Standby";
+    }
+    this.syncLiveCameraStandbyUI();
+
+    const hudTopLeft = document.querySelector("#tab-investigation .hud-top-left");
     if (hudTopLeft && wasActive) {
       hudTopLeft.innerHTML = `<span class="rec-dot"></span> REC [ARCHIVED]<div class="hud-sub">FPS: <span id="hud-fps">24</span> | DEC: NVDEC_SIM</div>`;
     }
@@ -1195,7 +2072,10 @@ class CCTVVisionSearchApp {
       document.getElementById("current-cam-badge").innerText = CAMERAS[this.currentCamId].name;
       document.getElementById("current-mode-label").innerText = "HISTORICAL CCTV ARCHIVE";
       document.getElementById("insp-cam-source").innerText = CAMERAS[this.currentCamId].name;
+      this.currentTime = 0;
+      this.updateScrubber();
     }
+    this.renderCommandDashboard();
   }
 
   startVideoScanLoop() {
@@ -1209,15 +2089,16 @@ class CCTVVisionSearchApp {
 
       const isVideoReady = this.neuralEngine.isReady && this.videoElem.readyState >= 2;
       const curVidTime = this.videoElem.currentTime || 0;
+      const hasChosenTarget = !!(this.selectedMatchTarget && this.selectedMatchTarget !== "auto");
       const customFrameChanged = this.isCustomVideo && (this.isPlaying || Math.abs(curVidTime - this.lastScannedCustomTime) > 0.05);
-      const shouldScan = isVideoReady && !this.cameraScanBusy && (this.isLiveCamera ? this.isPlaying : customFrameChanged);
+      const shouldScan = hasChosenTarget && isVideoReady && !this.cameraScanBusy && (this.isLiveCamera ? this.isPlaying : customFrameChanged);
 
       if (shouldScan) {
         this.cameraScanBusy = true;
         try {
           const scanOpts = this.isLiveCamera
-            ? { minConfidence: 0.28, minBoxSize: 20, enhanceContrast: true }
-            : { minConfidence: 0.32, minBoxSize: 20, enhanceContrast: false };
+            ? { minConfidence: 0.28, minBoxSize: 20, enhanceContrast: true, tiledScan: false }
+            : { minConfidence: 0.60, minBoxSize: 26, minVideoBoxPx: 26, enhanceContrast: false, enforceSkinChroma: true, tiledScan: true };
           const dets = await this.neuralEngine.detectFacesFromVideo(this.videoElem, scanOpts);
 
           if (this.isLiveCamera) {
@@ -1229,7 +2110,10 @@ class CCTVVisionSearchApp {
             }
           } else if (this.isCustomVideo) {
             this.lastScannedCustomTime = curVidTime;
+            const scanSeq = (this.videoScanSeq || 0) + 1;
+            this.videoScanSeq = scanSeq;
             if (dets.length > 0) {
+              dets.forEach(d => { d.scanSeq = scanSeq; });
               this.customVideoDetections = dets;
               this.lastCustomVideoDetectionTime = performance.now();
             } else if (!this.isPlaying || performance.now() - this.lastCustomVideoDetectionTime > 450) {
@@ -1244,7 +2128,7 @@ class CCTVVisionSearchApp {
       }
 
       if (this.isLiveCamera || this.isCustomVideo) {
-        this.cameraScanTimer = setTimeout(scanOnce, 80);
+        this.cameraScanTimer = setTimeout(scanOnce, 30);
       }
     };
 
@@ -1382,57 +2266,153 @@ class CCTVVisionSearchApp {
     this.applyFilters();
   }
 
-  executeBatchPipeline() {
-    const progressBox = document.getElementById("pipeline-progress");
-    const progressBar = document.getElementById("pipeline-progress-fill");
-    const statusText = document.getElementById("pipeline-status-text");
-
-    progressBox.style.display = "block";
-    progressBar.style.width = "0%";
-    statusText.innerText = "Initializing NVDEC Hardware Decoder...";
-
-    let progress = 0;
-    const interval = setInterval(() => {
-      progress += 10;
-      progressBar.style.width = `${progress}%`;
-
-      document.getElementById("metric-decoded").innerText = Math.round(progress * 108);
-      document.getElementById("metric-faces").innerText = Math.round(progress * 42);
-      document.getElementById("metric-tracklets").innerText = Math.round(progress * 18);
-      document.getElementById("metric-vectors").innerText = Math.round(progress * 18);
-      document.getElementById("metric-matches").innerText = Math.round(progress * 0.08 * this.allSightings.length);
-
-      if (progress === 30) statusText.innerText = "Running SCRFD Face Detector (3 FPS downsampled)...";
-      if (progress === 60) statusText.innerText = "Extracting MagFace Quality Crops & ByteTrack tracklets...";
-      if (progress === 80) statusText.innerText = `Querying Vector Database (${this.gallery.length} enrolled profiles)...`;
-
-      if (progress >= 100) {
-        clearInterval(interval);
-        statusText.innerText = `Batch Pipeline Completed: Matches indexed against all ${this.gallery.length} database profiles.`;
-        this.runInitialBatchIndexing();
-        this.renderTimelineTracks();
-        setTimeout(() => {
-          document.querySelector("[data-tab='tab-investigation']").click();
-        }, 1200);
-      }
-    }, 180);
-  }
-
   // --- 10. Timeline & Sighting Cards ---
   applyFilters() {
+    const q = this.searchQuery || "";
     this.filteredSightings = this.allSightings.filter(s => {
       const meetsConfidence = s.confidence >= this.minConfidence;
       const meetsPerson = (this.filterPersonId === "all") || (s.personId === this.filterPersonId);
-      return meetsConfidence && meetsPerson;
+      const meetsSearch = !q ||
+        (s.name || "").toLowerCase().includes(q) ||
+        (s.badge || "").toLowerCase().includes(q) ||
+        (s.camName || "").toLowerCase().includes(q);
+      return meetsConfidence && meetsPerson && meetsSearch;
     });
 
     this.renderSightingsList();
+    this.renderCommandDashboard();
+  }
+
+  renderCommandDashboard() {
+    const kpiCams = document.getElementById("kpi-cameras-online");
+    const kpiEnrolled = document.getElementById("kpi-enrolled-count");
+    const kpiSightings = document.getElementById("kpi-sightings-count");
+    const kpiAlerts = document.getElementById("kpi-alerts-count");
+    const alertsContainer = document.getElementById("recent-alerts-list");
+    const webcamLabel = document.getElementById("webcam-tile-label");
+    const webcamStatus = document.getElementById("webcam-tile-status");
+
+    if (kpiCams) {
+      kpiCams.innerText = this.isLiveCamera ? "4 / 4" : "3 / 3";
+    }
+    if (kpiEnrolled) {
+      kpiEnrolled.innerText = String(this.gallery.length);
+    }
+
+    const authSightings = this.allSightings.filter(s => s.isAuthorized);
+    const alertSightings = this.allSightings.filter(s => !s.isAuthorized || s.confidence < 0.72);
+    const clipBonus = (this.isCustomVideo && this.confirmedClipMatch) ? 1 : 0;
+
+    if (kpiSightings) {
+      kpiSightings.innerText = String(authSightings.length + clipBonus);
+    }
+    if (kpiAlerts) {
+      kpiAlerts.innerText = String(Math.max(1, alertSightings.length));
+    }
+
+    if (webcamLabel) {
+      webcamLabel.innerText = this.isLiveCamera ? "LIVE FEED" : "Ready";
+    }
+    if (webcamStatus) {
+      webcamStatus.innerText = this.isLiveCamera ? "Streaming" : "Online";
+    }
+
+    if (!alertsContainer) return;
+
+    const q = this.searchQuery || "";
+    const alertItems = [];
+
+    if (this.confirmedClipMatch && this.confirmedClipMatch.person) {
+      const p = this.confirmedClipMatch.person;
+      alertItems.push({
+        badgeClass: "green",
+        badgeText: "FOUND",
+        title: `${p.name} found`,
+        sub: `${this.customVideoFileName || "Uploaded Video"} @ ${this.confirmedClipMatch.timestamp.toFixed(1)}s`,
+        sighting: null,
+        tab: "tab-investigation"
+      });
+    }
+
+    const firstFound = authSightings[0];
+    if (firstFound) {
+      alertItems.push({
+        badgeClass: "green",
+        badgeText: "FOUND",
+        title: `${firstFound.name} found`,
+        sub: firstFound.camName,
+        sighting: firstFound,
+        tab: "tab-investigation"
+      });
+    }
+
+    const unverified = this.allSightings.find(s => !s.isAuthorized);
+    alertItems.push({
+      badgeClass: "red",
+      badgeText: "NOT FOUND",
+      title: "Face not matched",
+      sub: unverified ? unverified.camName : "CAM-02: Secure Lab Corridor",
+      sighting: unverified || null,
+      tab: "tab-investigation"
+    });
+
+    const reviewItem = this.allSightings.find(s => s.camId === "cam-03") || alertSightings[0];
+    alertItems.push({
+      badgeClass: "amber",
+      badgeText: "REVIEW",
+      title: "Review candidate",
+      sub: reviewItem ? reviewItem.camName : "CAM-03: Server Vault B1",
+      sighting: reviewItem || null,
+      tab: "tab-investigation"
+    });
+
+    alertItems.push({
+      badgeClass: "blue",
+      badgeText: "INFO",
+      title: "Personnel registry synced",
+      sub: `${this.gallery.length} enrolled biometric profiles ready`,
+      sighting: null,
+      tab: "tab-gallery"
+    });
+
+    const visibleAlerts = alertItems.filter(item =>
+      !q || item.title.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)
+    ).slice(0, 4);
+
+    alertsContainer.innerHTML = "";
+    if (visibleAlerts.length === 0) {
+      alertsContainer.innerHTML = `<div style="padding:16px; color:var(--text-muted); font-size:0.82rem;">No alerts match "${q}".</div>`;
+      return;
+    }
+
+    visibleAlerts.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "alert-row";
+      row.innerHTML = `
+        <span class="alert-badge ${item.badgeClass}">${item.badgeText}</span>
+        <div class="alert-text">
+          <strong>${item.title}</strong>
+          <span>${item.sub}</span>
+        </div>
+      `;
+      row.addEventListener("click", () => {
+        if (item.sighting) {
+          this.seekToSighting(item.sighting);
+        } else if (item.tab) {
+          const btn = document.querySelector(`.nav-tab[data-tab="${item.tab}"]`);
+          if (btn) btn.click();
+        }
+      });
+      alertsContainer.appendChild(row);
+    });
   }
 
   renderSightingsList() {
     const container = document.getElementById("sightings-container");
+    const badge = document.getElementById("total-sightings-badge");
+    if (badge) badge.innerText = `${this.filteredSightings.length} Sightings`;
+    if (!container) return;
     container.innerHTML = "";
-    document.getElementById("total-sightings-badge").innerText = `${this.filteredSightings.length} Sightings`;
 
     if (this.filteredSightings.length === 0) {
       container.innerHTML = `
@@ -1445,27 +2425,20 @@ class CCTVVisionSearchApp {
 
     this.filteredSightings.forEach(s => {
       const card = document.createElement("div");
-      card.className = "sighting-card";
-      const confPercent = Math.round(s.confidence * 100);
-      const confClass = s.confidence >= 0.65 ? "green" : "yellow";
+      card.className = "sighting-card compact";
+      const timeSec = Math.floor(s.timestampSeconds || 0);
+      const timeMMSS = `${String(Math.floor(timeSec / 60)).padStart(2, "0")}:${String(timeSec % 60).padStart(2, "0")}`;
+      const camShort = (s.camId || "cam-01").toUpperCase();
+      const statusClass = s.isAuthorized ? "green" : "red";
+      const statusText = s.isAuthorized ? "FOUND" : "NOT FOUND";
 
       card.innerHTML = `
-        <div class="sighting-faces">
-          <img class="sighting-ref-thumb" src="${s.photo}" alt="${s.name}">
-          <span class="face-tag">${s.isAuthorized ? "AUTHORIZED" : "UNREGISTERED"}</span>
+        <img class="sighting-avatar-sm" src="${s.photo}" alt="${s.name}">
+        <div class="sighting-compact-info">
+          <strong>${s.isAuthorized ? s.name : "Unknown"}</strong>
+          <span>${camShort} | ${timeMMSS}</span>
         </div>
-        <div class="sighting-details">
-          <div class="sighting-name">
-            <span>${s.name}</span>
-            <span class="conf-badge ${confClass}">${confPercent}% CONF</span>
-          </div>
-          <div class="sighting-meta">${s.camName}</div>
-          <div class="sighting-meta" style="font-size:0.72rem; color:var(--text-muted);">${s.dept}</div>
-          <div class="sighting-time-action">
-            <span>@ ${s.timestampSeconds.toFixed(1)}s (${s.formattedTime.slice(11, 19)})</span>
-            <span>Verify &rarr;</span>
-          </div>
-        </div>
+        <span class="alert-badge ${statusClass}">${statusText}</span>
       `;
 
       card.addEventListener("click", () => {
@@ -1477,6 +2450,9 @@ class CCTVVisionSearchApp {
   }
 
   seekToSighting(sighting) {
+    const invBtn = document.querySelector(".nav-tab[data-tab='tab-investigation']");
+    if (invBtn) invBtn.click();
+
     if (!this.isCustomVideo && this.currentCamId !== sighting.camId) {
       this.currentCamId = sighting.camId;
       document.getElementById("cam-selector").value = sighting.camId;
@@ -1516,46 +2492,159 @@ class CCTVVisionSearchApp {
     const enrolledBadge = document.getElementById("insp-enrolled-badge");
     const detLabel = document.getElementById("insp-det-label");
 
+    const botCircle = document.getElementById("inv-bot-circle");
+    const botScore = document.getElementById("inv-bot-match-score");
+    const botPill = document.getElementById("inv-bot-status-pill");
+    const botDist = document.getElementById("inv-bot-distance");
+    const botRefImg = document.getElementById("inv-bot-ref-img");
+    const botName = document.getElementById("inv-bot-enrolled-name");
+    const botDept = document.getElementById("inv-bot-enrolled-dept");
+    const botClearance = document.getElementById("inv-bot-enrolled-clearance");
+    const botBadge = document.getElementById("inv-bot-badge");
+    const botDetLabel = document.getElementById("inv-bot-det-label");
+    const botCamSource = document.getElementById("inv-bot-cam-source");
+    const topCamSource = document.getElementById("insp-cam-source");
+    if (botCamSource && topCamSource) botCamSource.innerText = topCamSource.innerText;
+
+    const setRefImg = (el, personObj) => {
+      if (!el) return;
+      if (personObj) {
+        el.style.display = "block";
+        if (el.getAttribute("data-ref-key") !== personObj.id) {
+          el.src = personObj.photo;
+          el.setAttribute("data-ref-key", personObj.id);
+        }
+      } else if (this.selectedMatchTarget === "unknown") {
+        el.style.display = "block";
+        if (el.getAttribute("data-ref-key") !== "__unknown__") {
+          el.src = createCustomAvatar("?", "#ef4444");
+          el.setAttribute("data-ref-key", "__unknown__");
+        }
+      } else {
+        el.style.display = "none";
+        el.removeAttribute("src");
+        el.removeAttribute("data-ref-key");
+      }
+    };
+
     if (isAuth && matchInfo.person) {
       // AUTOMATICALLY 100% MATCH IN GREEN
       scoreNum.innerText = "100%";
       circle.className = "bridge-metric-circle";
       statusPill.className = "bridge-status-pill green";
       statusPill.innerText = "TARGET FOUND (100%)";
-      distText.innerText = (matchInfo && matchInfo.distanceText) ? matchInfo.distanceText : "1.000 (Exact 512-D Match)";
+      const dStr = (matchInfo && matchInfo.distanceText) ? matchInfo.distanceText : "1.000 (Exact 512-D Match)";
+      distText.innerText = dStr;
       detLabel.innerText = `TARGET FOUND: ${matchInfo.person.name}`;
 
-      enrolledPhotoImg.src = matchInfo.person.photo;
+      setRefImg(enrolledPhotoImg, matchInfo.person);
       enrolledName.innerText = matchInfo.person.name;
       enrolledDept.innerText = matchInfo.person.dept;
       enrolledClearance.innerText = matchInfo.person.clearance;
       enrolledBadge.innerText = matchInfo.person.badge;
+
+      if (botScore) botScore.innerText = "100%";
+      if (botCircle) botCircle.className = "bridge-metric-circle";
+      if (botPill) {
+        botPill.className = "bridge-status-pill green";
+        botPill.innerText = "TARGET FOUND (100%)";
+      }
+      if (botDist) botDist.innerText = dStr;
+      if (botDetLabel) botDetLabel.innerText = `TARGET FOUND: ${matchInfo.person.name}`;
+      setRefImg(botRefImg, matchInfo.person);
+      if (botName) botName.innerText = matchInfo.person.name;
+      if (botDept) botDept.innerText = matchInfo.person.dept;
+      if (botClearance) botClearance.innerText = matchInfo.person.clearance;
+      if (botBadge) botBadge.innerText = matchInfo.person.badge;
     } else {
       // AUTOMATICALLY 0% NOT FOUND IN RED
       scoreNum.innerText = "0%";
       circle.className = "bridge-metric-circle denied";
       statusPill.className = "bridge-status-pill red";
       statusPill.innerText = "NOT FOUND (0%)";
-      distText.innerText = (matchInfo && matchInfo.distanceText) ? matchInfo.distanceText : "0.000 (No Biometric Match)";
+      const dStr = (matchInfo && matchInfo.distanceText) ? matchInfo.distanceText : "0.000 (No Biometric Match)";
+      distText.innerText = dStr;
+
+      if (botScore) botScore.innerText = "0%";
+      if (botCircle) botCircle.className = "bridge-metric-circle denied";
+      if (botPill) {
+        botPill.className = "bridge-status-pill red";
+        botPill.innerText = "NOT FOUND (0%)";
+      }
+      if (botDist) botDist.innerText = dStr;
 
       if (matchInfo && matchInfo.person) {
         detLabel.innerText = `NOT FOUND: ${matchInfo.person.name}`;
-        enrolledPhotoImg.src = matchInfo.person.photo;
+        setRefImg(enrolledPhotoImg, matchInfo.person);
         enrolledName.innerText = `${matchInfo.person.name} (NOT FOUND)`;
         enrolledDept.innerText = matchInfo.person.dept;
         enrolledClearance.innerText = matchInfo.person.clearance;
         enrolledBadge.innerText = matchInfo.person.badge;
-      } else {
+
+        if (botDetLabel) botDetLabel.innerText = `NOT FOUND: ${matchInfo.person.name}`;
+        setRefImg(botRefImg, matchInfo.person);
+        if (botName) botName.innerText = `${matchInfo.person.name} (NOT FOUND)`;
+        if (botDept) botDept.innerText = matchInfo.person.dept;
+        if (botClearance) botClearance.innerText = matchInfo.person.clearance;
+        if (botBadge) botBadge.innerText = matchInfo.person.badge;
+      } else if (this.selectedMatchTarget === "unknown") {
         detLabel.innerText = "NOT FOUND (0%)";
-        enrolledPhotoImg.src = createCustomAvatar("?", "#ef4444");
+        setRefImg(enrolledPhotoImg, null);
         enrolledName.innerText = "Target Not Found";
         enrolledDept.innerText = "Security Alert Triggered";
         enrolledClearance.innerText = "Restricted Area Breach";
         enrolledBadge.innerText = "NONE";
+
+        if (botDetLabel) botDetLabel.innerText = "NOT FOUND (0%)";
+        setRefImg(botRefImg, null);
+        if (botName) botName.innerText = "Target Not Found";
+        if (botDept) botDept.innerText = "Security Alert Triggered";
+        if (botClearance) botClearance.innerText = "Restricted Area Breach";
+        if (botBadge) botBadge.innerText = "NONE";
+      } else {
+        const standbyLabel = this.isCustomVideo
+          ? "VIDEO READY: SELECT TARGET ABOVE"
+          : "STANDBY: SELECT TARGET & CLIP";
+        detLabel.innerText = standbyLabel;
+        setRefImg(enrolledPhotoImg, null);
+        enrolledName.innerText = "No target selected";
+        enrolledDept.innerText = "Select a target from the dropdown above";
+        enrolledClearance.innerText = "Standby";
+        enrolledBadge.innerText = "AUTO";
+
+        if (botDetLabel) botDetLabel.innerText = standbyLabel;
+        setRefImg(botRefImg, null);
+        if (botName) botName.innerText = "No target selected";
+        if (botDept) botDept.innerText = "Select a target from the dropdown above";
+        if (botClearance) botClearance.innerText = "Standby";
+        if (botBadge) botBadge.innerText = "AUTO";
       }
     }
 
     this.drawCropThumbnail(matchInfo);
+  }
+
+  captureVideoFaceSnapshot(normBox) {
+    if (!normBox || !this.videoElem || this.videoElem.readyState < 2) return null;
+    try {
+      const vw = this.videoElem.videoWidth || 640;
+      const vh = this.videoElem.videoHeight || 480;
+      const padW = normBox.width * 0.2;
+      const padH = normBox.height * 0.2;
+      const sx = Math.max(0, (normBox.x - padW) * vw);
+      const sy = Math.max(0, (normBox.y - padH) * vh);
+      const sw = Math.min(vw - sx, (normBox.width + padW * 2) * vw);
+      const sh = Math.min(vh - sy, (normBox.height + padH * 2) * vh);
+      if (sw <= 4 || sh <= 4) return null;
+
+      const snap = document.createElement("canvas");
+      snap.width = this.detectedFaceCanvas ? this.detectedFaceCanvas.width : 160;
+      snap.height = this.detectedFaceCanvas ? this.detectedFaceCanvas.height : 160;
+      snap.getContext("2d").drawImage(this.videoElem, sx, sy, sw, sh, 0, 0, snap.width, snap.height);
+      return snap;
+    } catch (e) {
+      return null;
+    }
   }
 
   drawCropThumbnail(matchInfo) {
@@ -1566,7 +2655,9 @@ class CCTVVisionSearchApp {
 
     const isAuth = matchInfo && matchInfo.isAuthorized;
 
-    if (matchInfo && (matchInfo.useVideoCrop || matchInfo.isLiveCamera)) {
+    if (matchInfo && matchInfo.snapshotCanvas) {
+      ctx.drawImage(matchInfo.snapshotCanvas, 0, 0, cvs.width, cvs.height);
+    } else if (matchInfo && (matchInfo.useVideoCrop || matchInfo.isLiveCamera)) {
       // Crop exact detected face from live camera or uploaded video stream (unannotated)
       if (matchInfo.normBox && this.videoElem && this.videoElem.readyState >= 2) {
         try {
@@ -1601,13 +2692,21 @@ class CCTVVisionSearchApp {
     ctx.strokeStyle = isAuth ? "#10b981" : "#ef4444";
     ctx.lineWidth = 3;
     ctx.strokeRect(3, 3, cvs.width - 6, cvs.height - 6);
+
+    const botCvs = document.getElementById("inv-bot-face-crop");
+    if (botCvs) {
+      const bCtx = botCvs.getContext("2d");
+      bCtx.clearRect(0, 0, botCvs.width, botCvs.height);
+      bCtx.drawImage(cvs, 0, 0, botCvs.width, botCvs.height);
+    }
   }
 
   renderTimelineTracks() {
     const tracksContainer = document.getElementById("timeline-tracks");
-    tracksContainer.innerHTML = "";
-
     const ruler = document.getElementById("timeline-ruler");
+    if (!tracksContainer || !ruler) return;
+
+    tracksContainer.innerHTML = "";
     ruler.innerHTML = `
       <span>00:00</span>
       <span>00:10</span>
@@ -1667,32 +2766,28 @@ class CCTVVisionSearchApp {
   renderGalleryCards() {
     const container = document.getElementById("gallery-cards-container");
     container.innerHTML = "";
+    const q = this.searchQuery || "";
 
-    this.gallery.forEach(person => {
+    this.gallery
+      .filter(person => !q || (person.name || "").toLowerCase().includes(q) || (person.badge || "").toLowerCase().includes(q) || (person.dept || "").toLowerCase().includes(q))
+      .forEach(person => {
       const isTarget = person.id === this.selectedMatchTarget;
+      const initials = person.initials || (person.name || "UN").trim().slice(0, 2).toUpperCase();
       const card = document.createElement("div");
       card.className = `gallery-card ${isTarget ? "active-target" : ""}`;
+      card.title = "Click to set as Target Profile";
       card.innerHTML = `
-        ${isTarget ? '<span class="active-target-tag">🎯 ACTIVE TARGET</span>' : ''}
-        <div class="gallery-card-avatar" style="border-color:${person.color};">
-          <img class="gallery-card-photo" src="${person.photo}" alt="${person.name}">
+        <div class="gallery-card-avatar" style="background:${person.color || "#3b82f6"};">
+          ${initials}
         </div>
         <div class="gallery-card-info">
           <h4>${person.name}</h4>
-          <span class="gallery-role">${person.dept}</span>
-          <br>
-          <span class="clearance-pill">${person.clearance}</span>
+          <span class="gallery-role">${person.dept || "Personnel"} | ${person.badge || person.id}</span>
         </div>
-        <div class="embedding-digest" title="ArcFace 512-D L2 Normalized Embedding">
-          VEC: [${(person.vector || []).slice(0, 4).map(v => v.toFixed(3)).join(", ")} ... 512d]
-        </div>
-        <div class="gallery-card-actions">
-          <button type="button" class="btn-select-target ${isTarget ? 'is-active' : ''}">
-            ${isTarget ? '🎯 Target Profile (Active)' : '🎯 Search for This Person'}
-          </button>
-          <button type="button" class="btn-delete-person" title="Delete & Revoke Access" data-id="${person.id}">
-            <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-            Delete Person
+        <div class="gallery-card-right">
+          <span class="clearance-pill">${person.clearance || "Level 1"}</span>
+          <button type="button" class="btn-delete-person" title="Delete & Revoke Access" data-id="${person.id}" aria-label="Delete ${person.name}">
+            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
           </button>
         </div>
       `;
@@ -1777,9 +2872,10 @@ class CCTVVisionSearchApp {
   }
 
   renderNeuralTrackedVideo(rawDetections, lastDetectionTime, modeOpts) {
-    const width = this.canvas.width;
-    const height = this.canvas.height;
-    const ctx = this.ctx;
+    const targetCanvas = modeOpts.targetCanvas || this.canvas;
+    const width = targetCanvas.width;
+    const height = targetCanvas.height;
+    const ctx = modeOpts.targetCtx || this.ctx;
 
     const vw = this.videoElem.videoWidth || 640;
     const vh = this.videoElem.videoHeight || 480;
@@ -1810,11 +2906,45 @@ class CCTVVisionSearchApp {
         det.descriptor,
         this.gallery,
         this.selectedMatchTarget,
-        modeOpts.matchThreshold
+        modeOpts.matchThreshold,
+        det.score !== undefined ? det.score : 1.0,
+        modeOpts.minMatchScore || 0.0
       );
 
-      const isFound = evalResult.isFound;
-      const displayPerson = evalResult.matchedPerson || evalResult.targetPerson || selectedTargetPerson;
+      let isFound = evalResult.isFound;
+      let displayPerson = evalResult.matchedPerson || evalResult.targetPerson || selectedTargetPerson;
+      let rawDist = evalResult.distance;
+
+      // Smooth over brief blinks / frame jitter on live camera (2.5s hold) so profile never toggles
+      if (this.isLiveCamera) {
+        const nowTs = performance.now();
+        if (isFound && displayPerson) {
+          this.liveMatchHold = {
+            targetKey: this.selectedMatchTarget,
+            person: displayPerson,
+            dist: rawDist,
+            distVal: isFinite(rawDist) ? rawDist.toFixed(3) : null,
+            normBox: det.normBox,
+            matchedAt: nowTs
+          };
+        } else if (
+          this.liveMatchHold &&
+          this.liveMatchHold.targetKey === this.selectedMatchTarget &&
+          (nowTs - this.liveMatchHold.matchedAt <= 2500)
+        ) {
+          const hBox = this.liveMatchHold.normBox;
+          const sameSpot = hBox && det.normBox &&
+            Math.abs((hBox.x + hBox.width / 2) - (det.normBox.x + det.normBox.width / 2)) < 0.25 &&
+            Math.abs((hBox.y + hBox.height / 2) - (det.normBox.y + det.normBox.height / 2)) < 0.25;
+          if (selectedTargetPerson || sameSpot) {
+            isFound = true;
+            displayPerson = this.liveMatchHold.person;
+            rawDist = this.liveMatchHold.dist;
+            this.liveMatchHold.normBox = det.normBox;
+          }
+        }
+      }
+
       const boxColor = isFound ? "#10b981" : "#ef4444";
 
       const bx = drawX + det.normBox.x * drawW;
@@ -1850,9 +2980,10 @@ class CCTVVisionSearchApp {
       ctx.fillStyle = "#ffffff";
       ctx.fillText(tagText, tagX + 8, labelY - 9);
 
+      const distVal = isFinite(rawDist) ? rawDist.toFixed(3) : "N/A";
       const subText = isFound && displayPerson
         ? `ACCESS GRANTED | ${displayPerson.clearance}`
-        : `NOT DETECTED IN ${modeOpts.sourceWord} (0%)`;
+        : `NOT DETECTED IN ${modeOpts.sourceWord} (d=${distVal})`;
       const subY = Math.min(height - 22, by + bh + 4);
       ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
       ctx.fillRect(tagX, subY, tagWidth, 18);
@@ -1860,10 +2991,63 @@ class CCTVVisionSearchApp {
       ctx.font = "10px 'JetBrains Mono', monospace";
       ctx.fillText(subText, tagX + 6, subY + 12);
 
-      const distVal = isFinite(evalResult.distance) ? evalResult.distance.toFixed(3) : "N/A";
       const distanceText = isFound
         ? `Dist: ${distVal} (Neural Match | DB ${cachedCount}/${this.gallery.length})`
         : `Dist: ${distVal} (No Match | DB ${cachedCount}/${this.gallery.length})`;
+
+      if (this.isCustomVideo && isFound && displayPerson) {
+        const vidTime = this.videoElem.currentTime || this.currentTime || 0;
+        const boxPxH = det.normBox.height * (this.videoElem.videoHeight || 480);
+        const detScore = det.score !== undefined ? det.score : 1.0;
+        const detSeq = det.scanSeq || 0;
+
+        if (boxPxH >= 26 && detScore >= 0.65) {
+          const sameStream = this.pendingClipHit &&
+            this.pendingClipHit.targetKey === this.selectedMatchTarget &&
+            this.pendingClipHit.personId === displayPerson.id &&
+            Math.abs(vidTime - this.pendingClipHit.lastTime) <= 3.0;
+
+          if (!sameStream) {
+            this.pendingClipHit = {
+              targetKey: this.selectedMatchTarget,
+              personId: displayPerson.id,
+              firstTime: vidTime,
+              lastTime: vidTime,
+              lastScanSeq: detSeq,
+              hitCount: 1
+            };
+          } else if (detSeq !== this.pendingClipHit.lastScanSeq) {
+            this.pendingClipHit.lastTime = vidTime;
+            this.pendingClipHit.lastScanSeq = detSeq;
+            this.pendingClipHit.hitCount += 1;
+          }
+
+          const confirmedMultiFrame = this.pendingClipHit.hitCount >= 3
+            && Math.abs(this.pendingClipHit.lastTime - this.pendingClipHit.firstTime) >= 0.25;
+
+          if (confirmedMultiFrame) {
+            const shouldUpdateLock = !this.confirmedClipMatch
+              || this.confirmedClipMatch.targetKey !== this.selectedMatchTarget
+              || rawDist < this.confirmedClipMatch.distance;
+            if (shouldUpdateLock) {
+              this.confirmedClipMatch = {
+                targetKey: this.selectedMatchTarget,
+                person: displayPerson,
+                distance: rawDist,
+                distanceText: `Dist: ${distVal} (Confirmed @ ${vidTime.toFixed(1)}s | DB ${cachedCount}/${this.gallery.length})`,
+                timestamp: vidTime,
+                snapshotCanvas: this.captureVideoFaceSnapshot(det.normBox)
+              };
+              this.renderCommandDashboard();
+            }
+          } else if (!(this.confirmedClipMatch && this.confirmedClipMatch.targetKey === this.selectedMatchTarget)) {
+            // Suppress single-frame hallucinations from flashing green before 3 distinct scans confirm
+            isFound = false;
+          }
+        } else {
+          isFound = false;
+        }
+      }
 
       if (!primaryMatch || (isFound && !primaryMatch.isAuthorized)) {
         primaryMatch = {
@@ -1871,11 +3055,48 @@ class CCTVVisionSearchApp {
           confidence: isFound ? 1.0 : 0.0,
           person: displayPerson,
           normBox: det.normBox,
+          distVal: isFinite(rawDist) ? rawDist.toFixed(3) : null,
           distanceText,
           useVideoCrop: true
         };
       }
     });
+
+    const liveHeld = (
+      this.isLiveCamera &&
+      this.liveMatchHold &&
+      this.liveMatchHold.targetKey === this.selectedMatchTarget &&
+      (performance.now() - this.liveMatchHold.matchedAt <= 2500)
+    ) ? this.liveMatchHold : null;
+
+    if (liveHeld && (!primaryMatch || !primaryMatch.isAuthorized)) {
+      primaryMatch = {
+        isAuthorized: true,
+        confidence: 1.0,
+        person: liveHeld.person,
+        normBox: (primaryMatch && primaryMatch.normBox) ? primaryMatch.normBox : liveHeld.normBox,
+        distVal: liveHeld.distVal,
+        distanceText: liveHeld.distVal ? `Dist: ${liveHeld.distVal} (Neural Match | DB ${cachedCount}/${this.gallery.length})` : `Match`,
+        useVideoCrop: true
+      };
+    }
+
+    const lockedMatch = (this.isCustomVideo && this.confirmedClipMatch && this.confirmedClipMatch.targetKey === this.selectedMatchTarget)
+      ? this.confirmedClipMatch
+      : null;
+
+    if (lockedMatch && (!primaryMatch || !primaryMatch.isAuthorized)) {
+      primaryMatch = {
+        isAuthorized: true,
+        confidence: 1.0,
+        person: lockedMatch.person,
+        normBox: null,
+        distVal: lockedMatch.distance.toFixed(3),
+        snapshotCanvas: lockedMatch.snapshotCanvas,
+        distanceText: lockedMatch.distanceText,
+        useVideoCrop: true
+      };
+    }
 
     if (!primaryMatch) {
       primaryMatch = {
@@ -1883,29 +3104,63 @@ class CCTVVisionSearchApp {
         confidence: 0.0,
         person: selectedTargetPerson,
         normBox: null,
+        distVal: null,
         distanceText: `Scanning (DB Faces Ready: ${cachedCount}/${this.gallery.length})`,
         useVideoCrop: true
       };
     }
 
-    this.updateIdentityInspector(primaryMatch);
-    document.getElementById("active-tracklet-counter").innerText = `TRACKLETS: ${activeDetections.length}`;
+    if (modeOpts.isLiveTab) {
+      this.updateLiveCameraInspector({
+        isAuthorized: primaryMatch.isAuthorized,
+        person: primaryMatch.person,
+        normBox: primaryMatch.normBox,
+        distVal: primaryMatch.distVal,
+        cachedCount
+      });
 
-    const hudElem = document.getElementById("hud-detection-label");
-    if (hudElem) {
-      if (!this.neuralEngine.isReady) {
-        hudElem.className = "hud-bottom-left";
-        hudElem.innerText = "LOADING NEURAL FACE RECOGNITION MODELS...";
-      } else if (primaryMatch.isAuthorized && primaryMatch.person) {
-        const p = primaryMatch.person;
-        hudElem.className = "hud-bottom-left status-found";
-        hudElem.innerText = `TARGET FOUND: ${p.name} (${p.badge}) | 100% MATCH | ACCESS GRANTED`;
-      } else if (activeDetections.length > 0) {
-        hudElem.className = "hud-bottom-left status-notfound";
-        hudElem.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED"} | 0% MATCH | NOT TARGET`;
-      } else {
-        hudElem.className = "hud-bottom-left status-notfound";
-        hudElem.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "NO FACE"} | 0% MATCH | ${modeOpts.emptyPrompt}`;
+      const liveTrackEl = document.getElementById("live-tracklet-counter");
+      if (liveTrackEl) liveTrackEl.innerText = `TRACKLETS: ${activeDetections.length}`;
+
+      const liveHudEl = document.getElementById("live-hud-label");
+      if (liveHudEl) {
+        if (!this.neuralEngine.isReady) {
+          liveHudEl.className = "live-hud-status";
+          liveHudEl.innerText = "LOADING NEURAL FACE RECOGNITION MODELS...";
+        } else if (primaryMatch.isAuthorized && primaryMatch.person) {
+          const p = primaryMatch.person;
+          liveHudEl.className = "live-hud-status found";
+          liveHudEl.innerText = `TARGET FOUND: ${p.name} (${p.badge}) | 100% MATCH | ACCESS GRANTED`;
+        } else if (activeDetections.length > 0) {
+          liveHudEl.className = "live-hud-status";
+          liveHudEl.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED"} | 0% MATCH | NOT TARGET`;
+        } else {
+          liveHudEl.className = "live-hud-status";
+          liveHudEl.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "NO FACE"} | 0% MATCH | ${modeOpts.emptyPrompt}`;
+        }
+      }
+    } else {
+      this.updateIdentityInspector(primaryMatch);
+      document.getElementById("active-tracklet-counter").innerText = `TRACKLETS: ${activeDetections.length}`;
+
+      const hudElem = document.getElementById("hud-detection-label");
+      if (hudElem) {
+        if (!this.neuralEngine.isReady) {
+          hudElem.className = "hud-bottom-left";
+          hudElem.innerText = "LOADING NEURAL FACE RECOGNITION MODELS...";
+        } else if (primaryMatch.isAuthorized && primaryMatch.person) {
+          const p = primaryMatch.person;
+          hudElem.className = "hud-bottom-left status-found";
+          hudElem.innerText = lockedMatch && (!activeDetections.length || primaryMatch.snapshotCanvas)
+            ? `TARGET FOUND: ${p.name} (${p.badge}) | 100% MATCH | CONFIRMED IN VIDEO @ ${lockedMatch.timestamp.toFixed(1)}s`
+            : `TARGET FOUND: ${p.name} (${p.badge}) | 100% MATCH | ACCESS GRANTED`;
+        } else if (activeDetections.length > 0) {
+          hudElem.className = "hud-bottom-left status-notfound";
+          hudElem.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED"} | 0% MATCH | NOT TARGET`;
+        } else {
+          hudElem.className = "hud-bottom-left status-notfound";
+          hudElem.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "NO FACE"} | 0% MATCH | ${modeOpts.emptyPrompt}`;
+        }
       }
     }
 
@@ -1921,151 +3176,150 @@ class CCTVVisionSearchApp {
     const height = this.canvas.height;
     const ctx = this.ctx;
 
+    const liveTabEl = document.getElementById("tab-live-camera");
+    const onLiveTab = !!(liveTabEl && liveTabEl.classList.contains("active"));
+
     // --- CASE C: LIVE LAPTOP CAMERA (WEBCAM INPUT) ---
     if (this.isLiveCamera && this.videoElem.readyState >= 2) {
+      const targetCvs = (onLiveTab && this.liveCanvas) ? this.liveCanvas : this.canvas;
+      const targetCtx = (onLiveTab && this.liveCtx) ? this.liveCtx : this.ctx;
+      const hasTarget = !!(this.selectedMatchTarget && this.selectedMatchTarget !== "auto");
+
+      if (!hasTarget) {
+        const vw = this.videoElem.videoWidth || 640;
+        const vh = this.videoElem.videoHeight || 480;
+        const scale = Math.min(targetCvs.width / vw, targetCvs.height / vh);
+        const drawW = vw * scale;
+        const drawH = vh * scale;
+        const drawX = (targetCvs.width - drawW) / 2;
+        const drawY = (targetCvs.height - drawH) / 2;
+        targetCtx.fillStyle = "#0a0e17";
+        targetCtx.fillRect(0, 0, targetCvs.width, targetCvs.height);
+        targetCtx.drawImage(this.videoElem, drawX, drawY, drawW, drawH);
+
+        const cachedCount = this.gallery.filter(p => this.neuralEngine.getCachedDescriptor(p)).length;
+        if (onLiveTab) {
+          this.updateLiveCameraInspector({
+            isAuthorized: false,
+            person: null,
+            normBox: null,
+            distVal: null,
+            cachedCount
+          });
+          const liveTrackEl = document.getElementById("live-tracklet-counter");
+          if (liveTrackEl) liveTrackEl.innerText = "TRACKLETS: 0";
+          const liveHudEl = document.getElementById("live-hud-label");
+          if (liveHudEl) {
+            liveHudEl.className = "live-hud-status";
+            liveHudEl.innerText = "STANDBY: SELECT A TARGET ABOVE TO VERIFY";
+          }
+        } else {
+          document.getElementById("active-tracklet-counter").innerText = "TRACKLETS: 0";
+          const hudElem = document.getElementById("hud-detection-label");
+          if (hudElem) {
+            hudElem.className = "hud-bottom-left";
+            hudElem.innerText = "STANDBY: SELECT A TARGET ABOVE TO VERIFY";
+          }
+          this.updateIdentityInspector({
+            isAuthorized: false,
+            person: null,
+            normBox: null,
+            distanceText: "Select a target to verify",
+            useVideoCrop: true
+          });
+        }
+        return;
+      }
+
       this.renderNeuralTrackedVideo(this.liveCameraDetections, this.lastCameraDetectionTime, {
-        holdMs: 800,
+        holdMs: 1200,
         sourceWord: "CAMERA",
         emptyPrompt: "SHOW VIDEO/FACE TO CAMERA",
-        matchThreshold: this.neuralEngine.LIVE_CAMERA_THRESHOLD
+        matchThreshold: this.neuralEngine.LIVE_CAMERA_THRESHOLD,
+        minMatchScore: 0.32,
+        targetCanvas: targetCvs,
+        targetCtx: targetCtx,
+        isLiveTab: onLiveTab
       });
+      return;
+    }
+
+    if (onLiveTab && this.liveCanvas && this.liveCtx) {
+      this.liveCtx.fillStyle = "#0a0e17";
+      this.liveCtx.fillRect(0, 0, this.liveCanvas.width, this.liveCanvas.height);
       return;
     }
 
     // --- CASE A: USER INSERTED CUSTOM VIDEO CLIP ---
     if (this.isCustomVideo && this.videoElem.readyState >= 2) {
+      const hasTarget = !!(this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown");
+      if (!hasTarget) {
+        const vw = this.videoElem.videoWidth || 640;
+        const vh = this.videoElem.videoHeight || 480;
+        const scale = Math.min(width / vw, height / vh);
+        const drawW = vw * scale;
+        const drawH = vh * scale;
+        const drawX = (width - drawW) / 2;
+        const drawY = (height - drawH) / 2;
+        ctx.fillStyle = "#0a0e17";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(this.videoElem, drawX, drawY, drawW, drawH);
+
+        document.getElementById("active-tracklet-counter").innerText = "TRACKLETS: 0";
+        const hudElem = document.getElementById("hud-detection-label");
+        if (hudElem) {
+          hudElem.className = "hud-bottom-left";
+          hudElem.innerText = "VIDEO READY: SELECT A TARGET ABOVE TO START";
+        }
+        this.updateIdentityInspector({
+          isAuthorized: false,
+          person: null,
+          normBox: null,
+          distanceText: "Choose Target to start",
+          useVideoCrop: true
+        });
+        return;
+      }
+
       this.renderNeuralTrackedVideo(this.customVideoDetections, this.lastCustomVideoDetectionTime, {
-        holdMs: this.isPlaying ? 450 : Infinity,
+        holdMs: (this.isPlaying && !this.videoElem.ended) ? 900 : Infinity,
         sourceWord: "VIDEO",
         emptyPrompt: "NO TARGET FACE DETECTED",
-        matchThreshold: this.neuralEngine.MATCH_THRESHOLD
+        matchThreshold: this.neuralEngine.MATCH_THRESHOLD,
+        minMatchScore: 0.65
       });
       return;
     }
 
-    // --- CASE B: SYNTHETIC CCTV SURVEILLANCE FEEDS ---
+    // --- CASE B: STANDBY UNTIL TARGET SELECTED & VIDEO UPLOADED ---
     const cam = CAMERAS[this.currentCamId];
     ctx.fillStyle = "#0a0e17";
     ctx.fillRect(0, 0, width, height);
     this.drawCCTVSurveillanceRoom(ctx, width, height, cam.lighting);
 
-    let detectedCount = 0;
-    let activeDetectionLabel = "STANDBY: SCANNING 3 FPS CHUNKS...";
-    let currentActiveMatch = null;
-
     let targetPerson = null;
     if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
-      targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
+      targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget) || null;
     }
 
-    cam.events.forEach((ev, idx) => {
-      if (this.currentTime >= ev.start && this.currentTime <= ev.end) {
-        detectedCount++;
-        const elapsed = this.currentTime - ev.start;
-        const total = ev.end - ev.start;
-        const t = elapsed / total;
-
-        const posX = (ev.xStart + (ev.xEnd - ev.xStart) * t) * width;
-        const posY = ev.y * height;
-        const personWidth = 54;
-        const personHeight = 130;
-
-        let eventPerson = this.gallery.find(p => p.id === ev.personId);
-        if (!eventPerson && this.gallery.length > 0 && ev.personId !== "UNKNOWN_91") {
-          eventPerson = this.gallery[idx % this.gallery.length];
-        }
-
-        // AUTOMATIC MATCH FOR CCTV ARCHIVE:
-        let isMatch = false;
-        let activePerson = null;
-
-        if (targetPerson) {
-          // Specifically verify if the person currently appearing matches the selected target!
-          isMatch = (eventPerson && eventPerson.id === targetPerson.id);
-          activePerson = targetPerson;
-        } else {
-          // Auto-scan mode: check if person is any authorized profile
-          isMatch = !!eventPerson && ev.personId !== "UNKNOWN_91";
-          activePerson = eventPerson;
-        }
-
-        const matchScore = isMatch ? 1.0 : 0.0;
-        const color = isMatch ? "#10b981" : "#ef4444";
-
-        this.drawPersonFigure(ctx, posX, posY, personWidth, personHeight, isMatch, activePerson);
-
-        const boxX = posX - personWidth / 2;
-        const boxY = posY - 40;
-        const boxW = personWidth;
-        const boxH = personHeight;
-
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 2.4;
-        ctx.strokeRect(boxX, boxY, boxW, boxH);
-
-        // Corner tick marks
-        const tick = 6;
-        ctx.strokeStyle = "#ffffff";
-        ctx.strokeRect(boxX - 1, boxY - 1, tick, tick);
-        ctx.strokeRect(boxX + boxW - tick + 1, boxY - 1, tick, tick);
-
-        // Face landmarks
-        ctx.fillStyle = "#38bdf8";
-        ctx.fillRect(posX - 6, boxY + 16, 3, 3);
-        ctx.fillRect(posX + 3, boxY + 16, 3, 3);
-        ctx.fillRect(posX - 1, boxY + 22, 2, 2);
-
-        // Tag label: AUTOMATICALLY GREEN IF FOUND, RED IF NOT FOUND
-        ctx.fillStyle = isMatch ? "rgba(16, 185, 129, 0.92)" : "rgba(239, 68, 68, 0.92)";
-        const labelText = isMatch && activePerson 
-          ? `TARGET FOUND: ${activePerson.name} (100%)` 
-          : `NOT FOUND (${targetPerson ? targetPerson.name : 'UNREGISTERED'}: 0%)`;
-
-        ctx.font = "bold 11px 'JetBrains Mono', monospace";
-        const tagWidth = Math.max(boxW + 40, ctx.measureText(labelText).width + 12);
-        ctx.fillRect(boxX, boxY - 22, tagWidth, 20);
-
-        ctx.fillStyle = "#ffffff";
-        ctx.fillText(labelText, boxX + 4, boxY - 8);
-
-        if (isMatch && activePerson) {
-          activeDetectionLabel = `TARGET FOUND: ${activePerson.name} (${activePerson.clearance}) | 100% MATCH | ACCESS GRANTED`;
-          currentActiveMatch = {
-            isAuthorized: true,
-            confidence: 1.0,
-            person: activePerson
-          };
-        } else {
-          activeDetectionLabel = `NOT FOUND: ${targetPerson ? targetPerson.name : 'Target Person'} | 0% MATCH | NOT DETECTED`;
-          currentActiveMatch = {
-            isAuthorized: false,
-            confidence: 0.0,
-            person: targetPerson
-          };
-        }
-      }
-    });
-
-    document.getElementById("active-tracklet-counter").innerText = `TRACKLETS: ${detectedCount}`;
+    document.getElementById("active-tracklet-counter").innerText = "TRACKLETS: 0";
     const hudElem = document.getElementById("hud-detection-label");
     if (hudElem) {
-      if (detectedCount > 0 && currentActiveMatch && currentActiveMatch.isAuthorized) {
-        hudElem.className = "hud-bottom-left status-found";
-        hudElem.innerText = activeDetectionLabel;
-      } else if (detectedCount > 0) {
-        hudElem.className = "hud-bottom-left status-notfound";
-        hudElem.innerText = activeDetectionLabel;
-      } else {
-        hudElem.className = "hud-bottom-left status-notfound";
-        hudElem.innerText = `NOT FOUND: ${targetPerson ? targetPerson.name : 'Target'} | 0% MATCH | NOT DETECTED`;
-      }
+      hudElem.className = "hud-bottom-left";
+      hudElem.innerText = targetPerson
+        ? `STANDBY: INSERT VIDEO CLIP TO VERIFY ${targetPerson.name.toUpperCase()}`
+        : "STANDBY: SELECT A TARGET & INSERT VIDEO CLIP";
     }
 
-    if (detectedCount > 0) {
-      this.updateIdentityInspector(currentActiveMatch);
-    }
+    this.updateIdentityInspector({
+      isAuthorized: false,
+      person: targetPerson,
+      normBox: null,
+      distanceText: targetPerson ? "Ready — Insert video clip" : "Waiting for target & video",
+      useVideoCrop: true
+    });
 
-    // CCTV Scanlines
+    // Subtle CCTV Scanlines
     ctx.fillStyle = "rgba(255, 255, 255, 0.02)";
     for (let y = 0; y < height; y += 4) {
       ctx.fillRect(0, y, width, 1.5);

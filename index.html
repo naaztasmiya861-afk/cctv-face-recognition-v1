@@ -10,354 +10,591 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
-  <!-- Top Navigation Header -->
-  <header class="app-header">
-    <div class="header-left">
-      <div class="brand-badge">
-        <span class="live-pulse"></span>
-        <span class="brand-title">CCTV-VISION SEARCH</span>
-        <span class="badge-v1">v1.1-PROTOTYPE</span>
-      </div>
-      <div class="system-status">
-        <span class="metric-label">STATUS:</span>
-        <span class="metric-value green">BIOMETRIC ENGINE ACTIVE</span>
-        <span class="divider">|</span>
-        <span class="metric-label">MODE:</span>
-        <span class="metric-value" id="current-mode-label">HISTORICAL CCTV ARCHIVE</span>
-      </div>
-    </div>
-    <div class="header-right">
-      <button class="nav-tab active" data-tab="tab-investigation">
-        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-        Investigation Dashboard
-      </button>
-      <button class="nav-tab" data-tab="tab-processing">
-        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-        Batch Video Ingestion
-      </button>
-      <button class="nav-tab" data-tab="tab-gallery">
-        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"/></svg>
-        Authorized Personnel Gallery (<span id="gallery-count">4</span>)
-      </button>
-      <button class="nav-tab" data-tab="tab-architecture">
-        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-        Pipeline Specs
-      </button>
-    </div>
-  </header>
-
-  <!-- Main Container -->
-  <main class="app-body">
-
-    <!-- TAB 1: Investigation Dashboard (Default) -->
-    <section id="tab-investigation" class="tab-pane active">
-
-      <!-- Action Bar: Insert Clip & Quick Test -->
-      <div class="clip-insertion-bar card">
-        <div class="clip-bar-left">
-          <div class="clip-bar-icon">
-            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+  <!-- Police / Security Officer Sign-In Screen -->
+  <section id="auth-screen" class="auth-screen" aria-label="Officer Sign In">
+    <div class="auth-container">
+      <!-- Left Hero Column -->
+      <div class="auth-hero">
+        <div class="auth-brand">
+          <div class="auth-brand-icon" aria-hidden="true">
+            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/>
+              <circle cx="12" cy="11" r="2.2" stroke-width="1.8"/>
+            </svg>
           </div>
-          <div>
-            <strong>Insert Video Clip to Check Identity</strong>
-            <span class="subtext">Upload any MP4/WebM surveillance clip or select a historical camera feed to verify people against enrolled gallery photos</span>
-          </div>
+          <span class="auth-brand-name">Vision Search</span>
         </div>
-        <div class="clip-bar-actions">
-          <div class="clip-bar-target-wrapper" style="display:flex; align-items:center; gap:6px; background:rgba(15,23,42,0.9); padding:5px 12px; border-radius:6px; border:1px solid rgba(16,185,129,0.4);">
-            <label for="clip-bar-target-select" style="font-size:0.75rem; font-weight:700; color:#6ee7b7; font-family:var(--font-mono); margin:0; white-space:nowrap;">🎯 1. CHOOSE TARGET:</label>
-            <select id="clip-bar-target-select" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:180px;">
-              <option value="auto">⚡ Auto-Scan All Enrolled</option>
-            </select>
-          </div>
-          <input type="file" id="direct-clip-input" accept="video/mp4,video/webm" style="display:none;">
-          <button id="btn-upload-direct-clip" class="btn btn-primary">
-            <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
-            2. Upload Video & Verify
-          </button>
-          <button id="btn-live-camera" class="btn btn-camera" title="Turn on Laptop Camera to verify live video or person">
-            <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
-            Live Camera
-          </button>
-          <div class="quick-sample-buttons">
-            <button class="btn btn-secondary btn-sm" id="btn-quick-sample-lab">Feed: Lab Corridor</button>
-            <button class="btn btn-secondary btn-sm" id="btn-quick-sample-lobby">Feed: Lobby</button>
-            <button class="btn btn-secondary btn-sm" id="btn-quick-sample-vault">Feed: Vault B1</button>
-          </div>
+
+        <h1 class="auth-headline">Find authorised people across CCTV footage</h1>
+        <p class="auth-subtitle">
+          Enrol personnel, search live camera or uploaded video, and verify every sighting with biometric accuracy.
+        </p>
+
+        <div class="auth-pills">
+          <span class="auth-pill">Live camera</span>
+          <span class="auth-pill">Video clips</span>
         </div>
       </div>
 
-      <div class="investigation-grid">
-        
-        <!-- Video Player & CCTV Feed -->
-        <div class="video-panel card">
-          <div class="panel-header">
-            <div class="cam-info">
-              <span class="cam-badge" id="current-cam-badge">CAM-02 (Secure Lab Corridor)</span>
-              <span class="cam-timestamp" id="video-clock">2026-11-27 14:15:32 IST</span>
+      <!-- Right Sign-In Card -->
+      <div class="auth-card-col">
+        <div class="auth-card">
+          <h2 class="auth-card-title">Sign in</h2>
+          <p class="auth-card-subtitle">Use your officer ID and password.</p>
+
+          <form id="auth-form" class="auth-form" novalidate>
+            <div class="auth-field">
+              <label for="auth-officer-id">Officer ID</label>
+              <input
+                type="text"
+                id="auth-officer-id"
+                class="auth-input"
+                placeholder="e.g. OFF-10482"
+                autocomplete="username"
+                required
+              >
             </div>
-            <div class="player-controls-top">
-              <div class="target-matcher-wrapper" style="display:flex; align-items:center; gap:6px;">
-                <label style="font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); font-weight:700;">🎯 TARGET:</label>
-                <select id="match-target-selector" class="select-input select-sm" style="border-color:var(--accent-green); color:#6ee7b7; font-weight:600; min-width:180px;">
+
+            <div class="auth-field">
+              <label for="auth-password">Password</label>
+              <div class="auth-password-wrap">
+                <input
+                  type="password"
+                  id="auth-password"
+                  class="auth-input"
+                  placeholder="Password"
+                  autocomplete="current-password"
+                  required
+                >
+                <button type="button" id="btn-toggle-password" class="auth-eye-btn" aria-label="Show or hide password" title="Show/hide password">
+                  <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="auth-demo-hint">
+              <span>Example: <code>OFF-10482</code> / <code>Vision@2026</code></span>
+              <button type="button" id="btn-fill-demo" class="auth-demo-fill-btn">Fill</button>
+            </div>
+
+            <div id="auth-error-msg" class="auth-error" style="display:none;" role="alert"></div>
+
+            <button type="submit" id="btn-sign-in" class="auth-submit-btn">Sign in</button>
+          </form>
+
+          <p class="auth-footer-note">
+            Access to biometric data is logged. By signing in you agree to the acceptable-use and privacy policy.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div id="app-shell" class="app-shell" style="display:none;">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+
+    <!-- Left Navigation Sidebar -->
+    <aside id="app-sidebar" class="app-sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <div class="sidebar-brand-icon" aria-hidden="true">
+          <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/>
+            <circle cx="12" cy="11" r="2.2" stroke-width="1.8"/>
+          </svg>
+        </div>
+        <div class="sidebar-brand-text">
+          <span class="sidebar-brand-title">Vision Search</span>
+          <span class="sidebar-brand-sub">CCTV FACE ID v1</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <button class="nav-tab active" data-tab="tab-dashboard" data-title="Command dashboard">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
+          <span>Dashboard</span>
+        </button>
+
+        <button class="nav-tab" id="nav-live-cameras" data-tab="tab-live-camera" data-title="Live camera: laptop webcam">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+          <span>Live Cameras</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab-investigation" data-title="Investigation">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+          <span>Investigation</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab-gallery" data-title="Personnel">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+          <span>Personnel</span>
+          <span class="nav-count-pill" id="gallery-count">5</span>
+        </button>
+
+        <button class="nav-tab" data-tab="tab-architecture" data-title="Settings">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><circle cx="12" cy="12" r="3" stroke-width="2"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button type="button" id="btn-sign-out" class="sidebar-signout-btn" title="Sign out">
+          <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/>
+          </svg>
+          <span>Sign out</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="app-main">
+      <!-- Top Header Bar -->
+      <header class="app-header">
+        <div class="header-left">
+          <button type="button" id="btn-mobile-menu" class="mobile-menu-btn" aria-label="Open navigation">
+            <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <h1 class="top-page-title" id="top-page-title">Command dashboard</h1>
+          <span class="header-mode-tag" id="current-mode-label">HISTORICAL CCTV ARCHIVE</span>
+        </div>
+      </header>
+
+      <!-- Main Container -->
+      <main class="app-body">
+
+        <!-- TAB 0: Command Dashboard (Default Landing View) -->
+        <section id="tab-dashboard" class="tab-pane active">
+          <!-- 4 KPI Cards -->
+          <div class="kpi-grid">
+            <div class="kpi-card card">
+              <span class="kpi-label">Cameras online</span>
+              <strong class="kpi-value" id="kpi-cameras-online">3 / 3</strong>
+              <span class="kpi-pill green">All feeds live</span>
+            </div>
+            <div class="kpi-card card">
+              <span class="kpi-label">Enrolled personnel</span>
+              <strong class="kpi-value" id="kpi-enrolled-count">5</strong>
+              <span class="kpi-pill blue">Gallery ready</span>
+            </div>
+            <div class="kpi-card card">
+              <span class="kpi-label">Sightings today</span>
+              <strong class="kpi-value" id="kpi-sightings-count">0</strong>
+              <span class="kpi-pill green">Authorised</span>
+            </div>
+            <div class="kpi-card card">
+              <span class="kpi-label">Not-found alerts</span>
+              <strong class="kpi-value" id="kpi-alerts-count">0</strong>
+              <span class="kpi-pill amber">Needs review</span>
+            </div>
+          </div>
+
+          <!-- Camera Wall + Recent Alerts -->
+          <div class="dashboard-main-grid">
+            <!-- Left: 2x2 Camera Wall -->
+            <div class="card camera-wall-card">
+              <div class="panel-header">
+                <h3>Camera wall</h3>
+                <button type="button" id="btn-open-investigation" class="btn btn-secondary btn-sm">Open Investigation</button>
+              </div>
+
+              <div class="camera-wall-grid">
+                <div class="camera-tile" data-cam="cam-01" role="button" tabindex="0">
+                  <div class="camera-tile-screen">
+                    <span class="tile-rec">REC</span>
+                    <span class="tile-zone">LOBBY</span>
+                    <div class="tile-box green">
+                      <span class="tile-box-tag">Dr Rahul</span>
+                    </div>
+                  </div>
+                  <div class="camera-tile-footer">
+                    <span class="tile-name">CAM-01 Main HQ Entrance</span>
+                    <span class="tile-status online">Online</span>
+                  </div>
+                </div>
+
+                <div class="camera-tile" data-cam="cam-02" role="button" tabindex="0">
+                  <div class="camera-tile-screen">
+                    <span class="tile-rec">REC</span>
+                    <span class="tile-zone">3F</span>
+                    <div class="tile-box red">
+                      <span class="tile-box-tag">NOT FOUND</span>
+                    </div>
+                  </div>
+                  <div class="camera-tile-footer">
+                    <span class="tile-name">CAM-02 Secure Lab Corridor</span>
+                    <span class="tile-status online">Online</span>
+                  </div>
+                </div>
+
+                <div class="camera-tile" data-cam="cam-03" role="button" tabindex="0">
+                  <div class="camera-tile-screen">
+                    <span class="tile-rec">REC</span>
+                    <span class="tile-zone">B1</span>
+                  </div>
+                  <div class="camera-tile-footer">
+                    <span class="tile-name">CAM-03 Server Vault B1</span>
+                    <span class="tile-status online">Online</span>
+                  </div>
+                </div>
+
+                <div class="camera-tile" data-cam="webcam" role="button" tabindex="0">
+                  <div class="camera-tile-screen">
+                    <span class="tile-rec">REC</span>
+                    <span class="tile-zone">WEBCAM</span>
+                    <div class="tile-box green">
+                      <span class="tile-box-tag" id="webcam-tile-label">Ready</span>
+                    </div>
+                  </div>
+                  <div class="camera-tile-footer">
+                    <span class="tile-name">Live Camera</span>
+                    <span class="tile-status online" id="webcam-tile-status">Online</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Recent Alerts -->
+            <div class="card recent-alerts-card">
+              <div class="panel-header">
+                <h3>Recent alerts</h3>
+              </div>
+              <div class="recent-alerts-list" id="recent-alerts-list">
+                <!-- Dynamically populated -->
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 0B: Live Cameras (Dedicated Webcam Verification) -->
+        <section id="tab-live-camera" class="tab-pane">
+          <div class="live-camera-grid">
+            <!-- Left: Controls & Live Viewport -->
+            <div class="card live-camera-main">
+              <div class="live-cam-toolbar">
+                <div class="live-cam-toolbar-left">
+                  <span id="live-cam-status-pill" class="live-cam-status-pill off">Camera off: Standby</span>
+                  <div class="live-target-wrap">
+                    <label for="live-target-selector" class="live-target-label">Target</label>
+                    <select id="live-target-selector" class="select-input">
+                      <option value="auto">⚡ Auto-Scan All Enrolled</option>
+                    </select>
+                  </div>
+                </div>
+                <button type="button" id="btn-live-cam-toggle" class="btn btn-camera">Start camera</button>
+              </div>
+
+              <div class="viewport-wrapper live-viewport-box">
+                <canvas id="live-cctv-viewport" width="854" height="480"></canvas>
+                <div class="cctv-hud-overlay">
+                  <div class="hud-top-left">
+                    <div><span class="rec-dot"></span> REC [LIVE CAMERA]</div>
+                    <div class="hud-sub">FPS: <span id="live-hud-fps">30</span> | ENGINE: NEURAL_128D</div>
+                  </div>
+                  <div class="hud-top-right">LIVE</div>
+                  <div class="live-hud-bottom-row">
+                    <span id="live-hud-label" class="live-hud-status">STANDBY: CLICK START CAMERA</span>
+                    <span id="live-tracklet-counter" class="live-hud-tracklets">TRACKLETS: 0</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Identity Inspector + How To Use -->
+            <div class="live-camera-side">
+              <div class="card live-inspector-card">
+                <div class="panel-header" style="margin-bottom: 12px;">
+                  <h3>Identity inspector</h3>
+                </div>
+
+                <div class="live-faces-row">
+                  <div class="live-face-slot">
+                    <span class="live-face-caption">Face from camera</span>
+                    <div class="live-face-frame" id="live-face-cam-frame">
+                      <canvas id="live-face-crop" width="120" height="120"></canvas>
+                    </div>
+                  </div>
+                  <div class="live-face-slot">
+                    <span class="live-face-caption">Enrolled reference</span>
+                    <div class="live-face-frame">
+                      <img id="live-enrolled-ref" src="" alt="Enrolled reference portrait">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="live-insp-status-row">
+                  <span id="live-insp-pill" class="bridge-status-pill red">NOT FOUND (0%)</span>
+                  <span id="live-insp-dist" class="live-insp-dist">Dist: —</span>
+                </div>
+
+                <div class="live-insp-meta-block">
+                  <strong id="live-insp-name">Standby</strong>
+                  <span id="live-insp-meta" class="live-insp-sub">Select target person and start camera</span>
+                  <span id="live-insp-db" class="live-insp-db">DB 0/0 faces ready</span>
+                </div>
+              </div>
+
+              <div class="card how-to-use-card">
+                <h3 class="how-to-title">How to use</h3>
+                <ol class="how-to-list">
+                  <li>Choose the target person.</li>
+                  <li>Face the camera in good light.</li>
+                  <li>Green means the target is found.</li>
+                  <li>Red means not found.</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Full-Width Live Identity Verification Inspector -->
+          <div class="identity-inspector-card card live-bottom-inspector">
+            <div class="panel-header">
+              <div class="inspector-title">
+                <span class="live-pulse"></span>
+                <h3>Live Identity Verification Inspector</h3>
+                <span class="subtext">Real-time biometric comparison between live camera face and enrolled reference portrait</span>
+              </div>
+              <div class="badge-v1">LIVE FRAME SYNC</div>
+            </div>
+
+            <div class="verification-comparison-box">
+              <!-- Left: Detected Face from Camera -->
+              <div class="comparison-column detected-column">
+                <div class="col-header">
+                  <span class="box-badge blue">1. DETECTED IN VIDEO CLIP</span>
+                  <span class="cam-indicator" id="live-bot-cam-source">LAPTOP CAMERA (LIVE)</span>
+                </div>
+                <div class="face-preview-wrapper">
+                  <canvas id="live-bot-face-crop" class="inspector-crop-canvas" width="120" height="120"></canvas>
+                </div>
+                <div class="face-meta-info">
+                  <strong id="live-bot-det-label">NOT FOUND: Standby</strong>
+                  <div class="meta-row">Pose: <span>Frontal (Yaw: 4&deg;)</span></div>
+                  <div class="meta-row">Resolution: <span>Optimal (Live Feed)</span></div>
+                </div>
+              </div>
+
+              <!-- Center: Biometric Comparison Bridge -->
+              <div class="comparison-bridge">
+                <div class="bridge-metric-circle denied" id="live-bot-circle">
+                  <span class="metric-num" id="live-bot-match-score">0%</span>
+                  <span class="metric-lbl">MATCH</span>
+                </div>
+                <div class="bridge-status-pill red" id="live-bot-status-pill">
+                  NOT FOUND (0%)
+                </div>
+                <div class="bridge-details">
+                  <span>Metric: <strong>ArcFace 512-D Cosine</strong></span>
+                  <span>Distance: <strong id="live-bot-distance">Dist: —</strong></span>
+                </div>
+              </div>
+
+              <!-- Right: Enrolled Reference Portrait -->
+              <div class="comparison-column enrolled-column">
+                <div class="col-header">
+                  <span class="box-badge green">2. ENROLLED GALLERY REFERENCE</span>
+                  <span class="badge-code" id="live-bot-badge">—</span>
+                </div>
+                <div class="face-preview-wrapper">
+                  <img id="live-bot-ref-img" class="enrolled-portrait-img" src="" alt="Enrolled Reference Portrait">
+                </div>
+                <div class="face-meta-info">
+                  <strong id="live-bot-enrolled-name">Standby</strong>
+                  <div class="meta-row" id="live-bot-enrolled-dept">—</div>
+                  <div class="meta-row"><span class="clearance-pill" id="live-bot-enrolled-clearance">—</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 1: Investigation Dashboard -->
+        <section id="tab-investigation" class="tab-pane">
+
+          <!-- Compact Action Toolbar -->
+          <div class="investigation-toolbar">
+            <div class="inv-toolbar-left">
+              <div class="inv-target-group">
+                <label for="clip-bar-target-select" class="inv-target-label">Target</label>
+                <select id="clip-bar-target-select" class="select-input">
                   <option value="auto">⚡ Auto-Scan All Enrolled</option>
                 </select>
               </div>
-              <select id="cam-selector" class="select-input">
+              <input type="file" id="direct-clip-input" accept="video/mp4,video/webm" style="display:none;">
+              <button type="button" id="btn-upload-direct-clip" class="btn btn-primary">
+                Insert video clip
+              </button>
+              <select id="cam-selector" class="select-input select-cam-compact" aria-label="Select archived camera">
                 <option value="cam-02">CAM-02: Secure Lab Corridor</option>
                 <option value="cam-01">CAM-01: Main HQ Entrance</option>
                 <option value="cam-03">CAM-03: Server Vault B1</option>
               </select>
-              <button id="btn-toggle-play" class="btn btn-secondary btn-sm">Pause</button>
-              <button id="btn-reset-video" class="btn btn-secondary btn-sm">Restart</button>
+            </div>
+
+            <div class="inv-toolbar-right">
+              <button type="button" id="btn-export-audit" class="btn btn-secondary">
+                Export audit CSV
+              </button>
             </div>
           </div>
 
-          <!-- Video & Canvas Viewport -->
-          <div class="viewport-wrapper">
-            <video id="cctv-video" loop playsinline muted crossorigin="anonymous" style="display:none;"></video>
-            <canvas id="cctv-viewport" width="854" height="480"></canvas>
-            <div class="cctv-hud-overlay">
-              <div class="hud-top-left">
-                <span class="rec-dot"></span> REC [ARCHIVED]
-                <div class="hud-sub">FPS: <span id="hud-fps">24</span> | DEC: NVDEC_SIM</div>
+          <div class="investigation-grid">
+            <!-- Left: Video Viewport & Scrubber -->
+            <div class="video-panel card">
+              <div class="inv-feed-meta-strip">
+                <span class="cam-badge" id="current-cam-badge">CAM-02 (Secure Lab Corridor)</span>
+                <span class="cam-timestamp" id="video-clock">2026-11-27 14:15:32 IST</span>
               </div>
-              <div class="hud-top-right">
-                <span id="active-tracklet-counter">TRACKLETS: 0</span>
+
+              <div class="viewport-wrapper">
+                <video id="cctv-video" loop playsinline muted crossorigin="anonymous" style="display:none;"></video>
+                <canvas id="cctv-viewport" width="854" height="480"></canvas>
+                <div class="cctv-hud-overlay">
+                  <div class="hud-top-left">
+                    <div><span class="rec-dot"></span> REC [ARCHIVED]</div>
+                    <div class="hud-sub">FPS: <span id="hud-fps">24</span> | DEC: NVDEC_SIM</div>
+                  </div>
+                  <div class="live-hud-bottom-row">
+                    <div class="hud-bottom-left" id="hud-detection-label">
+                      STANDBY: SCANNING FRAMES...
+                    </div>
+                    <span class="live-hud-tracklets" id="active-tracklet-counter">TRACKLETS: 0</span>
+                  </div>
+                </div>
               </div>
-              <div class="hud-bottom-left" id="hud-detection-label">
-                STANDBY: SCANNING FRAMES...
-              </div>
-            </div>
-          </div>
 
-          <!-- Timeline Scrubber -->
-          <div class="scrubber-bar">
-            <span id="current-time-display">00:00</span>
-            <input type="range" id="video-scrubber" min="0" max="100" value="0" step="0.1">
-            <span id="duration-display">00:45</span>
-          </div>
-
-          <!-- Quick Filters -->
-          <div class="filter-strip">
-            <div class="filter-group">
-              <label>Filter Person:</label>
-              <select id="filter-person" class="select-input select-sm">
-                <option value="all">All Enrolled Persons</option>
-              </select>
-            </div>
-            <div class="filter-group">
-              <label>Min Confidence:</label>
-              <input type="range" id="filter-confidence" min="0.4" max="0.95" step="0.05" value="0.65">
-              <span id="conf-val" class="pill">65%</span>
-            </div>
-            <button id="btn-export-audit" class="btn btn-outline btn-sm">
-              <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-              Export Incident Audit Log
-            </button>
-          </div>
-        </div>
-
-        <!-- Right Side: Real-Time Sighting Feed & Match Cards -->
-        <div class="sidebar-panel card">
-          <div class="panel-header">
-            <div>
-              <h3>Identified Authorized Sightings</h3>
-              <span class="subtext">Side-by-side clip detection vs enrolled photo</span>
-            </div>
-            <span class="count-pill" id="total-sightings-badge">0 Sightings</span>
-          </div>
-          <div class="sightings-list" id="sightings-container">
-            <!-- Dynamically populated sighting cards with photos -->
-          </div>
-        </div>
-      </div>
-
-      <!-- Live Identity Match Verification Inspector (Side-by-Side Comparison Box) -->
-      <div class="identity-inspector-card card">
-        <div class="panel-header">
-          <div class="inspector-title">
-            <span class="live-pulse"></span>
-            <h3>Live Identity Verification Inspector</h3>
-            <span class="subtext">Real-time biometric comparison between video clip face and enrolled reference portrait</span>
-          </div>
-          <div id="inspector-sync-badge" class="badge-v1">LIVE FRAME SYNC</div>
-        </div>
-
-        <div class="verification-comparison-box">
-          <!-- Left: Detected Face from Clip -->
-          <div class="comparison-column detected-column">
-            <div class="col-header">
-              <span class="box-badge blue">1. DETECTED IN VIDEO CLIP</span>
-              <span class="cam-indicator" id="insp-cam-source">CAM-02 (Corridor)</span>
-            </div>
-            <div class="face-preview-wrapper">
-              <canvas id="detected-face-crop" width="120" height="120"></canvas>
-            </div>
-            <div class="face-meta-info" id="detected-face-meta">
-              <strong id="insp-det-label">Target #101</strong>
-              <div class="meta-row">Pose: <span id="insp-det-pose">Frontal (Yaw: 4&deg;)</span></div>
-              <div class="meta-row">Resolution: <span id="insp-det-res">54x130 px (Optimal)</span></div>
-            </div>
-          </div>
-
-          <!-- Center: Biometric Comparison Bridge -->
-          <div class="comparison-bridge">
-            <div class="bridge-metric-circle" id="bridge-circle">
-              <span class="metric-num" id="bridge-match-score">89%</span>
-              <span class="metric-lbl">MATCH</span>
-            </div>
-            <div class="bridge-status-pill green" id="bridge-status-pill">
-              AUTHORIZED ACCESS
-            </div>
-            <div class="bridge-details">
-              <span>Metric: <strong>ArcFace 512-D Cosine</strong></span>
-              <span>Distance: <strong id="bridge-distance">0.894 (High)</strong></span>
-            </div>
-          </div>
-
-          <!-- Right: Enrolled Picture from Gallery -->
-          <div class="comparison-column enrolled-column">
-            <div class="col-header">
-              <span class="box-badge green">2. ENROLLED GALLERY REFERENCE</span>
-              <span class="badge-code" id="insp-enrolled-badge">SEC-8821</span>
-            </div>
-            <div class="face-preview-wrapper">
-              <img id="enrolled-face-reference" class="enrolled-portrait-img" src="" alt="Enrolled Reference Portrait">
-            </div>
-            <div class="face-meta-info" id="enrolled-face-meta">
-              <strong id="insp-enrolled-name">Dr. Elena Rostova</strong>
-              <div class="meta-row" id="insp-enrolled-dept">Quantum Cryptography</div>
-              <div class="meta-row"><span class="clearance-pill" id="insp-enrolled-clearance">Level 4 - High Security</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Bottom Spatio-Temporal Timeline Ribbon -->
-      <div class="timeline-panel card">
-        <div class="panel-header">
-          <div class="timeline-title-group">
-            <h3>Historical Timeline Visualizer</h3>
-            <span class="subtext">Click any sighting marker to automatically seek and highlight in CCTV video</span>
-          </div>
-          <div class="timeline-legend">
-            <span class="legend-item"><span class="legend-dot green"></span> High Confidence (&ge; 65%)</span>
-            <span class="legend-item"><span class="legend-dot yellow"></span> Review Candidate (50-64%)</span>
-            <span class="legend-item"><span class="legend-dot gray"></span> Unenrolled / Unknown</span>
-          </div>
-        </div>
-        <div class="timeline-canvas-container">
-          <div class="timeline-ruler" id="timeline-ruler"></div>
-          <div class="timeline-tracks" id="timeline-tracks">
-            <!-- Track lanes per camera -->
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: Batch Video Ingestion & Processing -->
-    <section id="tab-processing" class="tab-pane">
-      <div class="processing-layout">
-        <div class="card">
-          <div class="panel-header">
-            <h3>Batch Video Ingestion Pipeline Configuration</h3>
-            <span class="badge-v1">High-Throughput Offline Mode</span>
-          </div>
-          <p class="section-desc">
-            Historical CCTV video processing optimizes for batch throughput rather than single-frame latency. Configure frame decimation, hardware decoding flags, and tracklet clustering below.
-          </p>
-
-          <div class="config-grid">
-            <div class="config-card">
-              <label>1. Video Source Selection</label>
-              <div class="source-options">
-                <label class="radio-label">
-                  <input type="radio" name="video-src-type" value="synthetic" checked>
-                  Use Pre-Generated Multi-Camera Historical Feeds (3 Feeds, 45s each)
-                </label>
-                <label class="radio-label">
-                  <input type="radio" name="video-src-type" value="custom">
-                  Upload Custom Surveillance Video (MP4 / WebM)
-                </label>
-              </div>
-              <div id="custom-file-upload-box" class="file-dropzone" style="display:none;">
-                <input type="file" id="video-file-input" accept="video/mp4,video/webm">
-                <p>Drag and drop CCTV video file or click to browse</p>
-                <span class="subtext">Supports H.264, H.265 (MP4), WebM</span>
+              <!-- Scrubber Bar -->
+              <div class="scrubber-bar">
+                <button type="button" id="btn-toggle-play" class="btn btn-secondary btn-sm">Pause</button>
+                <button type="button" id="btn-reset-video" class="btn btn-secondary btn-sm" title="Restart clip">Restart</button>
+                <input type="range" id="video-scrubber" min="0" max="100" value="0" step="0.1">
+                <span class="scrubber-time-readout"><span id="current-time-display">00:00</span> / <span id="duration-display">00:45</span></span>
               </div>
             </div>
 
-            <div class="config-card">
-              <label>2. Frame Sampling & Decimation (FPS)</label>
-              <p class="subtext">Skipping redundant frames cuts compute by 85% while capturing every pedestrian transit.</p>
-              <div class="slider-group">
-                <input type="range" id="sampling-fps" min="1" max="10" step="1" value="3">
-                <span id="sampling-fps-display" class="pill">3 FPS</span>
+            <!-- Right Side: Identity Inspector + Sightings -->
+            <div class="investigation-side">
+              <!-- Card 1: Identity Inspector -->
+              <div class="card live-inspector-card">
+                <div class="panel-header" style="margin-bottom: 12px;">
+                  <h3>Identity inspector</h3>
+                  <span class="cam-indicator" id="insp-cam-source">CAM-02</span>
+                </div>
+
+                <div class="live-faces-row">
+                  <div class="live-face-slot">
+                    <span class="live-face-caption">Detected in video</span>
+                    <div class="live-face-frame">
+                      <canvas id="detected-face-crop" width="120" height="120"></canvas>
+                    </div>
+                  </div>
+                  <div class="live-face-slot">
+                    <span class="live-face-caption">Enrolled reference</span>
+                    <div class="live-face-frame">
+                      <img id="enrolled-face-reference" class="enrolled-portrait-img" src="" alt="Enrolled Reference Portrait">
+                    </div>
+                  </div>
+                </div>
+
+                <div class="inv-insp-status-row">
+                  <div class="inv-insp-badges">
+                    <div class="bridge-metric-circle compact" id="bridge-circle">
+                      <span class="metric-num" id="bridge-match-score">0%</span>
+                    </div>
+                    <span class="bridge-status-pill red" id="bridge-status-pill">NOT FOUND (0%)</span>
+                  </div>
+                  <span class="live-insp-dist" id="bridge-distance">Dist: —</span>
+                </div>
+
+                <div class="live-insp-meta-block">
+                  <strong id="insp-enrolled-name">Standby</strong>
+                  <div class="inv-insp-subline">
+                    <span id="insp-enrolled-dept">Select a target</span> |
+                    Badge <span id="insp-enrolled-badge">—</span> |
+                    <span id="insp-enrolled-clearance">—</span>
+                  </div>
+                  <span class="live-insp-db" id="insp-det-label">NOT FOUND (0%)</span>
+                </div>
               </div>
             </div>
+          </div>
 
-            <div class="config-card">
-              <label>3. Quality Assessment Filter (MagFace Threshold)</label>
-              <p class="subtext">Automatically discards frames with motion blur, extreme head pose (>40&deg; yaw), or low resolution.</p>
-              <div class="slider-group">
-                <input type="range" id="quality-threshold" min="0.3" max="0.8" step="0.05" value="0.55">
-                <span id="quality-val" class="pill">0.55 Score</span>
+          <!-- Bottom Full-Width Video Identity Verification Inspector -->
+          <div class="identity-inspector-card card live-bottom-inspector">
+            <div class="panel-header">
+              <div class="inspector-title">
+                <span class="live-pulse"></span>
+                <h3>Video Identity Verification Inspector</h3>
+                <span class="subtext">Biometric comparison between uploaded video clip face and enrolled reference portrait</span>
+              </div>
+              <div id="inspector-sync-badge" class="badge-v1">VIDEO FRAME SYNC</div>
+            </div>
+
+            <div class="verification-comparison-box">
+              <!-- Left: Detected Face from Video Clip -->
+              <div class="comparison-column detected-column">
+                <div class="col-header">
+                  <span class="box-badge blue">1. DETECTED IN VIDEO CLIP</span>
+                  <span class="cam-indicator" id="inv-bot-cam-source">CAM-02</span>
+                </div>
+                <div class="face-preview-wrapper">
+                  <canvas id="inv-bot-face-crop" class="inspector-crop-canvas" width="120" height="120"></canvas>
+                </div>
+                <div class="face-meta-info">
+                  <strong id="inv-bot-det-label">STANDBY: SELECT TARGET &amp; CLIP</strong>
+                  <div class="meta-row">Pose: <span id="insp-det-pose">Frontal (Yaw: 4&deg;)</span></div>
+                  <div class="meta-row">Resolution: <span id="insp-det-res">54x130 px (Optimal)</span></div>
+                </div>
+              </div>
+
+              <!-- Center: Biometric Comparison Bridge -->
+              <div class="comparison-bridge">
+                <div class="bridge-metric-circle denied" id="inv-bot-circle">
+                  <span class="metric-num" id="inv-bot-match-score">0%</span>
+                  <span class="metric-lbl">MATCH</span>
+                </div>
+                <div class="bridge-status-pill red" id="inv-bot-status-pill">
+                  NOT FOUND (0%)
+                </div>
+                <div class="bridge-details">
+                  <span>Metric: <strong>ArcFace 512-D Cosine</strong></span>
+                  <span>Distance: <strong id="inv-bot-distance">Scanning...</strong></span>
+                </div>
+              </div>
+
+              <!-- Right: Enrolled Gallery Reference -->
+              <div class="comparison-column enrolled-column">
+                <div class="col-header">
+                  <span class="box-badge green">2. ENROLLED GALLERY REFERENCE</span>
+                  <span class="badge-code" id="inv-bot-badge">AUTO</span>
+                </div>
+                <div class="face-preview-wrapper">
+                  <img id="inv-bot-ref-img" class="enrolled-portrait-img" src="" alt="Enrolled Reference Portrait" style="display:none;">
+                </div>
+                <div class="face-meta-info">
+                  <strong id="inv-bot-enrolled-name">No target selected</strong>
+                  <div class="meta-row" id="inv-bot-enrolled-dept">Select a target from the dropdown above</div>
+                  <div class="meta-row"><span class="clearance-pill" id="inv-bot-enrolled-clearance">Standby</span></div>
+                </div>
               </div>
             </div>
-
-            <div class="config-card">
-              <label>4. Tracklet Grouping Strategy</label>
-              <p class="subtext">Groups persistent bounding boxes across frames using ByteTrack algorithm; extracts top-2 quality crops per trajectory.</p>
-              <select class="select-input" id="tracklet-strategy">
-                <option value="top2-avg">Best-2 Quality Average Pooling (Recommended)</option>
-                <option value="best1">Max-Quality Single Frame</option>
-                <option value="all-frames">Exhaustive Every-Frame (High Compute)</option>
-              </select>
-            </div>
           </div>
-
-          <div class="action-footer">
-            <button id="btn-run-batch-pipeline" class="btn btn-primary">
-              <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-              Execute Batch Detection & Matching Pipeline
-            </button>
-            <span id="pipeline-status-text" class="status-indicator">Ready to execute</span>
-          </div>
-
-          <!-- Pipeline Progress Visualizer -->
-          <div class="pipeline-progress-container" id="pipeline-progress" style="display:none;">
-            <div class="progress-bar-bg">
-              <div class="progress-bar-fill" id="pipeline-progress-fill" style="width: 0%;"></div>
-            </div>
-            <div class="pipeline-step-metrics" id="pipeline-metrics">
-              <span>Decoded Frames: <strong id="metric-decoded">0</strong></span>
-              <span>Faces Detected: <strong id="metric-faces">0</strong></span>
-              <span>Tracklets Formed: <strong id="metric-tracklets">0</strong></span>
-              <span>Vector Searches: <strong id="metric-vectors">0</strong></span>
-              <span>Matches Confirmed: <strong id="metric-matches" class="green">0</strong></span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
+        </section>
 
     <!-- TAB 3: Authorized Personnel Gallery -->
     <section id="tab-gallery" class="tab-pane">
       <div class="card">
         <div class="panel-header">
           <div>
-            <h3>Authorized Enrolled Personnel Registry (Vector Gallery)</h3>
-            <span class="subtext">Click on any enrolled person to select them as the <strong>Target Profile</strong> for video search (moves to 100% when found, 0% when absent)</span>
+            <h3>Authorised personnel registry</h3>
           </div>
-          <div style="display:flex; gap:8px; align-items:center;">
-            <button id="btn-reset-gallery" class="btn btn-secondary btn-sm" title="Restore original 4 default demo profiles">
-              <svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-              Reset to Default
-            </button>
+          <div class="gallery-header-actions">
             <button id="btn-open-enroll-modal" class="btn btn-primary btn-sm">
               <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
-              Enroll New Individual (with Photo)
+              Enroll person
             </button>
           </div>
         </div>
@@ -368,48 +605,75 @@
       </div>
     </section>
 
-    <!-- TAB 4: Pipeline Architecture & Technical Specs -->
+    <!-- TAB 4: Settings (Recognition + Officers and access) -->
     <section id="tab-architecture" class="tab-pane">
-      <div class="card">
-        <div class="panel-header">
-          <h3>Historical CCTV Search Architecture Specification</h3>
-          <span class="badge-v1">Enterprise Blueprint</span>
+      <div class="settings-stack">
+        <p class="settings-device-note">Changes apply to this device after you save.</p>
+
+        <div class="card recognition-card">
+          <div class="settings-card-header">
+            <h3>Recognition</h3>
+            <p class="subtext">How strict the face match is. Lower distance means a closer match.</p>
+          </div>
+
+          <div class="recognition-controls">
+            <div class="recognition-field">
+              <div class="recognition-label-row">
+                <label for="rec-strict-slider">Strict match distance</label>
+                <span id="rec-strict-val" class="recognition-value">0.46</span>
+              </div>
+              <input type="range" id="rec-strict-slider" class="recognition-slider" min="0.30" max="0.70" step="0.01" value="0.46">
+              <p class="recognition-hint">Accepted on its own at or below this value.</p>
+            </div>
+
+            <div class="recognition-field">
+              <div class="recognition-label-row">
+                <label for="rec-video-slider">Video clip match distance</label>
+                <span id="rec-video-val" class="recognition-value">0.52</span>
+              </div>
+              <input type="range" id="rec-video-slider" class="recognition-slider" min="0.30" max="0.75" step="0.01" value="0.52">
+              <p class="recognition-hint">Used for uploaded clips; also needs a clear margin over the next person.</p>
+            </div>
+
+            <div class="recognition-field">
+              <div class="recognition-label-row">
+                <label for="rec-live-slider">Live camera match distance</label>
+                <span id="rec-live-val" class="recognition-value">0.58</span>
+              </div>
+              <input type="range" id="rec-live-slider" class="recognition-slider" min="0.35" max="0.80" step="0.01" value="0.58">
+              <p class="recognition-hint">More tolerant, because lighting and angle vary on a webcam.</p>
+            </div>
+
+            <div class="recognition-field">
+              <div class="recognition-label-row">
+                <label for="rec-margin-slider">Margin over runner-up</label>
+                <span id="rec-margin-val" class="recognition-value">0.06</span>
+              </div>
+              <input type="range" id="rec-margin-slider" class="recognition-slider" min="0.00" max="0.25" step="0.01" value="0.06">
+              <p class="recognition-hint">How much closer the match must be than the next enrolled person.</p>
+            </div>
+          </div>
+
+          <div class="recognition-footer">
+            <button type="button" id="btn-save-recognition" class="btn btn-primary">Save settings</button>
+            <button type="button" id="btn-reset-recognition" class="btn btn-secondary">Reset defaults</button>
+            <span id="rec-save-status" class="rec-save-status" style="display:none;">Saved</span>
+          </div>
         </div>
 
-        <div class="specs-grid">
-          <div class="spec-card">
-            <h4>1. Video Ingestion & Decoding (NVDEC / PyAV)</h4>
-            <p>Historical files are chunked into 15-minute segments. Frame decimation drops from 25 FPS to 3 FPS, cutting decode volume from 90,000 to 10,800 frames per camera-hour. Hardware decoding via NVIDIA NVDEC runs directly into CUDA memory.</p>
+        <div class="card officers-card">
+          <div class="officers-header">
+            <h3>Officers and access</h3>
+            <p class="subtext">Only the officers listed here can sign in on this device.</p>
           </div>
-          <div class="spec-card">
-            <h4>2. Detection & Quality Scoring (SCRFD + MagFace)</h4>
-            <p>SCRFD (Sample and Computation Redistribution) handles small, off-axis CCTV faces down to 24px. MagFace scores sharpness, pose, and illumination. Sub-threshold frames are pruned before tracking.</p>
-          </div>
-          <div class="spec-card">
-            <h4>3. Multi-Object Tracking & Tracklets (ByteTrack)</h4>
-            <p>Associates bounding boxes across time into contiguous tracklets. Rather than computing 100 embeddings for a person walking across the corridor, the engine selects the top-2 quality crops and pools their embeddings.</p>
-          </div>
-          <div class="spec-card">
-            <h4>4. 512-D Embedding & Vector Search (ArcFace + Qdrant)</h4>
-            <p>ResNet-100 ArcFace generates unit-normalized 512-dimensional vectors. Cosine similarity against enrolled gallery: &ge; 0.65 (Authorized Match), 0.50–0.64 (Review Flag), &lt; 0.50 (Unenrolled).</p>
-          </div>
-        </div>
 
-        <div class="arch-flowchart-box">
-          <h4>Spatio-Temporal Pipeline Flow</h4>
-          <pre><code>[Historical Storage: MinIO/NAS] 
-       │ (Chunking: 15m MP4/H.264)
-       ▼
-[Hardware GPU Decoder: NVDEC] ──(3 FPS Decimation)──> [Face Detector: SCRFD TensorRT]
-                                                              │
-                                                              ▼
-[Quality Filter: MagFace] <──(Bounding Boxes)── [Multi-Object Tracker: ByteTrack]
-       │
-       ▼ (Best 2 Crops per Trajectory)
-[Feature Extractor: ArcFace 512-D] ──> [Vector Engine: Qdrant / Milvus (Cosine)]
-                                                              │
-                                                              ▼
-                                              [ClickHouse / Postgres Event DB]</code></pre>
+          <div id="officers-list" class="officers-list">
+            <!-- Dynamically populated officer access rows -->
+          </div>
+
+          <div class="officers-footer">
+            <button type="button" id="btn-add-officer" class="btn btn-primary">Add officer</button>
+          </div>
         </div>
       </div>
     </section>
@@ -483,6 +747,39 @@
       </form>
     </div>
   </div>
+
+  <!-- Modal: Add Officer Account -->
+  <div id="add-officer-modal" class="modal-overlay" style="display:none;">
+    <div class="modal-content card">
+      <div class="panel-header">
+        <h3>Add Authorized Officer</h3>
+        <button type="button" id="btn-close-officer-modal" class="btn-close">&times;</button>
+      </div>
+      <form id="add-officer-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Officer ID:</label>
+            <input type="text" id="new-officer-id" class="text-input" placeholder="e.g. OFF-40120" required>
+          </div>
+          <div class="form-group">
+            <label>Officer Name:</label>
+            <input type="text" id="new-officer-name" class="text-input" placeholder="e.g. Officer Name" required>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Password:</label>
+          <input type="password" id="new-officer-pass" class="text-input" placeholder="Leave blank for Vision@2026">
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="btn-cancel-officer" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Add officer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  </div><!-- /.app-main -->
+  </div><!-- /#app-shell -->
 
   <script src="vendor/face-api.js"></script>
   <script src="app.js"></script>
