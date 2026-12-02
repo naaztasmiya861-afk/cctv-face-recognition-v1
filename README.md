@@ -26,19 +26,25 @@ Personnel Registry (PersonnelTab):
 Settings (SettingsTab):
 * Configurable Recognition distance sliders (per device) and Officers and access controls (Active/Disabled toggles and Add officer).
 
+# How it works
+Architecture:
 
-### Option A: Direct Browser Launch (Instant, No Server Needed)
-Simply open the `index.html` file in any modern web browser:
-* Double-click `index.html` or open in Chrome/Edge/Firefox:
-  `file:///C:/Users/Tasmiya%20Naaz/.gemini/antigravity/scratch/cctv-face-recognition-v1/index.html`
 
-### Option B: Local Node.js Server
-If you prefer running a local HTTP server:
-```powershell
-cd "C:\Users\Tasmiya Naaz\.gemini\antigravity\scratch\cctv-face-recognition-v1"
-node server.js
-```
-Then navigate to: **`http://localhost:3000`** in your browser.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 ---
 
