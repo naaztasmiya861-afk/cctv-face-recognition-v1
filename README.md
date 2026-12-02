@@ -1,6 +1,6 @@
-# CCTV Historical Facial Recognition & Sighting Search - Working Prototype v1
+# Vision Search — CCTV Face Recognition & Verification
 
-A fully functional, zero-dependency interactive prototype demonstrating an end-to-end vision pipeline for identifying authorized enrolled personnel across historical CCTV surveillance archives.
+An enterprise Next.js (App Router) surveillance face-recognition web application for real-time laptop webcam verification and uploaded video clip investigation against an enrolled personnel database. Neural face detection, facial landmark checks, and descriptor matching run locally in the browser via face-api.js, backed by Next.js REST API routes and JSON file persistence.
 
 ---
 
