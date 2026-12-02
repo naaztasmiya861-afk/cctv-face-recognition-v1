@@ -8,7 +8,7 @@ An enterprise Next.js (App Router) surveillance face-recognition web application
 
 Officer Authentication (LoginScreen):
 
-Sign-in gate (OFF-10482 / Vision@2026 by default) integrated with the Officers and access registry.
+* Sign-in gate (OFF-10482 / Vision@2026 by default) integrated with the Officers and access registry.
 Supports password show/hide toggle, quick Fill helper, session storage tracking (sessionStorage), and sidebar Sign out.
 
 Command Dashboard (DashboardTab):
