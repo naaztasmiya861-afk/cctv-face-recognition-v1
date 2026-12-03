@@ -992,24 +992,18 @@ class CCTVVisionSearchApp {
         errorBox.style.display = "none";
         errorBox.innerText = "";
       }
+      if (idInput) idInput.value = "";
       if (passInput) passInput.value = "";
     };
 
-    try {
-      const res = await fetch("/api/auth/me", { credentials: "same-origin" });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.authenticated && data.officer) {
-          await showApp(data.officer);
-        } else {
-          showLogin();
-        }
-      } else {
-        showLogin();
-      }
-    } catch (e) {
-      showLogin();
-    }
+    // Always start on Sign In screen when visiting or reloading the website
+    this._mountLogoutAbort = new AbortController();
+    showLogin();
+    fetch("/api/auth/logout", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: this._mountLogoutAbort.signal
+    }).catch(() => {});
 
     if (togglePassBtn && passInput) {
       togglePassBtn.addEventListener("click", () => {
@@ -1030,6 +1024,9 @@ class CCTVVisionSearchApp {
     if (authForm) {
       authForm.addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (this._mountLogoutAbort) {
+          this._mountLogoutAbort.abort();
+        }
         const enteredId = (idInput ? idInput.value : "").trim().toUpperCase();
         const enteredPass = passInput ? passInput.value : "";
 
