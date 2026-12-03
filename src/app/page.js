@@ -7,6 +7,7 @@ import DashboardTab from "@/components/DashboardTab";
 import LiveCameraTab from "@/components/LiveCameraTab";
 import InvestigationTab from "@/components/InvestigationTab";
 import PersonnelTab from "@/components/PersonnelTab";
+import EvaluationTab from "@/components/EvaluationTab";
 import SettingsTab from "@/components/SettingsTab";
 import Modals from "@/components/Modals";
 import { mountVisionSearchApp } from "@/lib/visionEngine";
@@ -45,6 +46,7 @@ export default function HomePage() {
             <LiveCameraTab />
             <InvestigationTab />
             <PersonnelTab />
+            <EvaluationTab />
             <SettingsTab />
           </main>
 

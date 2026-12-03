@@ -107,17 +107,10 @@ export default function InvestigationTab() {
               </div>
             </div>
 
-            <div className="inv-insp-status-row">
-              <div className="inv-insp-badges">
-                <div className="bridge-metric-circle compact" id="bridge-circle">
-                  <span className="metric-num" id="bridge-match-score">
-                    0%
-                  </span>
-                </div>
-                <span className="bridge-status-pill red" id="bridge-status-pill">
-                  NOT FOUND (0%)
-                </span>
-              </div>
+            <div className="live-insp-status-row">
+              <span className="bridge-status-pill red" id="bridge-status-pill">
+                NOT FOUND (0%)
+              </span>
               <span className="live-insp-dist" id="bridge-distance">
                 Dist: —
               </span>

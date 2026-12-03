@@ -1,23 +1,22 @@
 import { NextResponse } from "next/server";
-import { SIGHTINGS_FILE, readJSON, writeJSON } from "@/lib/db";
+import { requireActiveOfficer } from "@/lib/auth";
+import { findOfficerWithHash, listSightings, saveSightingOrArray } from "@/lib/db";
 
-export async function GET() {
-  const sightings = readJSON(SIGHTINGS_FILE, []);
-  return NextResponse.json(sightings);
+export async function GET(request) {
+  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return NextResponse.json(listSightings());
 }
 
 export async function POST(request) {
+  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   try {
     const body = await request.json();
-    let sightings = readJSON(SIGHTINGS_FILE, []);
-    if (Array.isArray(body)) {
-      sightings = body;
-    } else if (body && body.id) {
-      sightings.unshift(body);
-      if (sightings.length > 500) sightings = sightings.slice(0, 500);
-    }
-    writeJSON(SIGHTINGS_FILE, sightings);
-    return NextResponse.json({ success: true, count: sightings.length });
+    const count = saveSightingOrArray(body);
+    return NextResponse.json({ success: true, count });
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

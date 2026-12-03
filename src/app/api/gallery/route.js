@@ -1,29 +1,22 @@
 import { NextResponse } from "next/server";
-import { GALLERY_FILE, readJSON, writeJSON } from "@/lib/db";
+import { requireActiveOfficer } from "@/lib/auth";
+import { findOfficerWithHash, listPersonnel, upsertPersonnel } from "@/lib/db";
 
-export async function GET() {
-  const gallery = readJSON(GALLERY_FILE, null);
-  return NextResponse.json(gallery || []);
+export async function GET(request) {
+  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  return NextResponse.json(listPersonnel());
 }
 
 export async function POST(request) {
+  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   try {
     const body = await request.json();
-    let gallery = readJSON(GALLERY_FILE, []);
-
-    if (Array.isArray(body)) {
-      gallery = body;
-    } else if (body && body.id) {
-      const idx = gallery.findIndex((p) => p.id === body.id);
-      if (idx >= 0) {
-        gallery[idx] = body;
-      } else {
-        gallery.push(body);
-      }
-    }
-
-    writeJSON(GALLERY_FILE, gallery);
-    return NextResponse.json({ success: true, count: gallery.length });
+    const count = upsertPersonnel(body);
+    return NextResponse.json({ success: true, count });
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }

@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
-import { GALLERY_FILE, readJSON, writeJSON } from "@/lib/db";
+import { requireActiveOfficer } from "@/lib/auth";
+import { deletePersonnelById, findOfficerWithHash } from "@/lib/db";
 
-export async function DELETE(_request, { params }) {
+export async function DELETE(request, { params }) {
+  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const resolvedParams = await params;
   const personId = decodeURIComponent(resolvedParams.id || "");
-  let gallery = readJSON(GALLERY_FILE, []);
-  gallery = gallery.filter((p) => p.id !== personId);
-  writeJSON(GALLERY_FILE, gallery);
-
-  return NextResponse.json({ success: true, count: gallery.length });
+  const count = deletePersonnelById(personId);
+  return NextResponse.json({ success: true, count });
 }

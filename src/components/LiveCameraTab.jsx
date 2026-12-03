@@ -11,6 +11,9 @@ export default function LiveCameraTab() {
               <span id="live-cam-status-pill" className="live-cam-status-pill off">
                 Camera off: Standby
               </span>
+              <span id="live-liveness-pill" className="live-liveness-pill idle">
+                Liveness: Standby
+              </span>
               <div className="live-target-wrap">
                 <label htmlFor="live-target-selector" className="live-target-label">
                   Target
@@ -95,8 +98,8 @@ export default function LiveCameraTab() {
             <h3 className="how-to-title">How to use</h3>
             <ol className="how-to-list">
               <li>Choose the target person.</li>
-              <li>Face the camera in good light.</li>
-              <li>Green means the target is found.</li>
+              <li>Face the camera &amp; blink naturally to pass liveness.</li>
+              <li>Green means matched &amp; liveness verified; Amber means blink/turn head.</li>
               <li>Red means not found.</li>
             </ol>
           </div>
