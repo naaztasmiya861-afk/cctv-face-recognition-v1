@@ -1,22 +1,48 @@
 import crypto from "crypto";
 import fs from "fs";
+import os from "os";
 import path from "path";
 
-const DB_DIR = path.join(process.cwd(), "database");
-const SECRET_FILE = path.join(DB_DIR, ".session_secret");
+const LOCAL_DB_DIR = path.join(process.cwd(), "database");
+const TMP_DB_DIR = path.join(os.tmpdir(), "vision-search-db");
 export const SESSION_COOKIE_NAME = "vs_session";
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+function isDirWritable(dirPath) {
+  try {
+    if (!fs.existsSync(dirPath)) {
+      fs.mkdirSync(dirPath, { recursive: true });
+    }
+    fs.accessSync(dirPath, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getSessionSecret() {
-  if (!fs.existsSync(DB_DIR)) {
-    fs.mkdirSync(DB_DIR, { recursive: true });
+  const envSecret = (process.env.SESSION_SECRET || "").trim();
+  if (envSecret) {
+    return envSecret;
   }
-  if (fs.existsSync(SECRET_FILE)) {
-    return fs.readFileSync(SECRET_FILE, "utf8").trim();
+
+  const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (!isServerless && isDirWritable(LOCAL_DB_DIR)) {
+    const secretFile = path.join(LOCAL_DB_DIR, ".session_secret");
+    if (fs.existsSync(secretFile)) {
+      return fs.readFileSync(secretFile, "utf8").trim();
+    }
+    const secret = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(secretFile, secret, { encoding: "utf8", mode: 0o600 });
+    return secret;
   }
-  const secret = crypto.randomBytes(32).toString("hex");
-  fs.writeFileSync(SECRET_FILE, secret, { encoding: "utf8", mode: 0o600 });
-  return secret;
+
+  // Fallback across serverless containers when SESSION_SECRET env var is unset
+  const seed = process.env.SITE_ID || process.env.URL || process.env.NETLIFY_SITE_ID || "vision-search-netlify-fallback-v1";
+  try {
+    isDirWritable(TMP_DB_DIR);
+  } catch {}
+  return crypto.createHash("sha256").update(`vs:${seed}`).digest("hex");
 }
 
 export function hashPassword(password) {

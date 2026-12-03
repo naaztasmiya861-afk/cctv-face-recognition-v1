@@ -1,4 +1,5 @@
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { createRequire } from "module";
 import { hashPassword } from "@/lib/auth";
@@ -6,9 +7,25 @@ import { hashPassword } from "@/lib/auth";
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require("node:sqlite");
 
-const DB_DIR = path.join(process.cwd(), "database");
+const SEED_DIR = path.join(process.cwd(), "database");
+
+function resolveWritableDbDir() {
+  const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (!isServerless) {
+    try {
+      if (!fs.existsSync(SEED_DIR)) {
+        fs.mkdirSync(SEED_DIR, { recursive: true });
+      }
+      fs.accessSync(SEED_DIR, fs.constants.W_OK);
+      return SEED_DIR;
+    } catch {}
+  }
+  return path.join(os.tmpdir(), "vision-search-db");
+}
+
+const DB_DIR = resolveWritableDbDir();
 export const SQLITE_FILE = path.join(DB_DIR, "vision_search.db");
-export const GALLERY_FILE = path.join(DB_DIR, "gallery.json");
+export const GALLERY_FILE = path.join(SEED_DIR, "gallery.json");
 export const SIGHTINGS_FILE = path.join(DB_DIR, "sightings.json");
 
 let dbInstance = null;
@@ -35,8 +52,10 @@ export function getDb() {
   ensureDbDir();
 
   const db = new DatabaseSync(SQLITE_FILE);
+  try {
+    db.exec("PRAGMA journal_mode = WAL;");
+  } catch {}
   db.exec(`
-    PRAGMA journal_mode = WAL;
     PRAGMA busy_timeout = 5000;
 
     CREATE TABLE IF NOT EXISTS personnel (
