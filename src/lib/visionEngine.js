@@ -985,6 +985,8 @@ class CCTVVisionSearchApp {
       await this.bootstrapAuthenticatedData();
     };
 
+    const TAB_SESSION_KEY = "vs_tab_active";
+
     const showLogin = () => {
       if (appShell) appShell.style.display = "none";
       if (authScreen) authScreen.style.display = "flex";
@@ -996,14 +998,7 @@ class CCTVVisionSearchApp {
       if (passInput) passInput.value = "";
     };
 
-    // Always start on Sign In screen when visiting or reloading the website
     this._mountLogoutAbort = new AbortController();
-    showLogin();
-    fetch("/api/auth/logout", {
-      method: "POST",
-      credentials: "same-origin",
-      signal: this._mountLogoutAbort.signal
-    }).catch(() => {});
 
     if (togglePassBtn && passInput) {
       togglePassBtn.addEventListener("click", () => {
@@ -1039,6 +1034,7 @@ class CCTVVisionSearchApp {
           });
           const data = await res.json();
           if (res.ok && data.authenticated && data.officer) {
+            try { sessionStorage.setItem(TAB_SESSION_KEY, "1"); } catch {}
             if (errorBox) errorBox.style.display = "none";
             await showApp(data.officer);
           } else {
@@ -1058,6 +1054,7 @@ class CCTVVisionSearchApp {
 
     if (signOutBtn) {
       signOutBtn.addEventListener("click", async () => {
+        try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch {}
         try {
           await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
         } catch (err) {}
@@ -1069,6 +1066,34 @@ class CCTVVisionSearchApp {
         this.isPlaying = false;
         showLogin();
       });
+    }
+
+    // Keep session across page reload in same tab, but always require Sign In on fresh browser/tab visits
+    let hasTabSession = false;
+    try {
+      hasTabSession = sessionStorage.getItem(TAB_SESSION_KEY) === "1";
+    } catch {}
+
+    if (hasTabSession) {
+      try {
+        const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.officer) {
+            await showApp(data.officer);
+            return;
+          }
+        }
+      } catch {}
+      try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch {}
+      showLogin();
+    } else {
+      showLogin();
+      fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "same-origin",
+        signal: this._mountLogoutAbort.signal
+      }).catch(() => {});
     }
   }
 
