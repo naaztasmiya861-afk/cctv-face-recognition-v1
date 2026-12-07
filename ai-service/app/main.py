@@ -18,8 +18,8 @@ from .recognition import (
 
 app = FastAPI(
     title="CCTV Vision AI Service",
-    version="1.0.0",
-    description="Authorized face enrollment, candidate search, video analysis and RTSP ingestion."
+    version="1.1.0",
+    description="ArcFace 512-D face embedding extraction, enrollment, candidate search, video analysis and RTSP ingestion."
 )
 origins = [x.strip() for x in os.getenv("FRONTEND_ORIGINS", "http://localhost:3000").split(",") if x.strip()]
 app.add_middleware(
@@ -33,6 +33,7 @@ app.add_middleware(
 workers = {}
 worker_lock = threading.Lock()
 
+
 def require_api_key(value):
     expected = os.getenv("AI_API_KEY", "")
     if not expected:
@@ -42,10 +43,12 @@ def require_api_key(value):
     if not value or not secrets.compare_digest(value, expected):
         raise HTTPException(401, "Invalid AI service API key")
 
+
 @app.on_event("startup")
 def startup():
     if os.getenv("DATABASE_URL"):
         initialize()
+
 
 @app.get("/health")
 def health():
@@ -61,8 +64,47 @@ def health():
         "status": "ok",
         "database": "connected" if db_ok else "not_configured_or_unavailable",
         "model": MODEL_NAME,
+        "embedding_metric": "arcface_512d_cosine",
         "model_enabled": os.getenv("ENABLE_FACE_MODEL", "0") == "1",
     }
+
+
+@app.post("/v1/embeddings/extract")
+async def extract_face_embeddings(
+    image: UploadFile = File(...),
+    min_confidence: float = Form(0.25),
+    x_api_key: str | None = Header(default=None),
+):
+    require_api_key(x_api_key)
+    raw = await image.read()
+    try:
+        img = decode_image(raw)
+        faces = extract_embeddings(img)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    filtered = [f for f in faces if f["det_score"] >= min_confidence]
+    h_img, w_img = img.shape[:2]
+    return {
+        "model": MODEL_NAME,
+        "embedding_dimensions": 512,
+        "image_width": w_img,
+        "image_height": h_img,
+        "faces": [
+            {
+                "bbox": f["bbox"],
+                "norm_box": f["norm_box"],
+                "det_score": f["det_score"],
+                "ear": f["ear"],
+                "yaw": f["yaw"],
+                "embedding": f["embedding"].tolist(),
+            }
+            for f in filtered
+        ],
+    }
+
 
 @app.post("/v1/personnel/enroll")
 async def enroll_person(
@@ -84,22 +126,43 @@ async def enroll_person(
         raise HTTPException(503, str(exc))
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    if len(faces) != 1:
-        raise HTTPException(422, f"Expected exactly one clear face; detected {len(faces)}")
-    from pgvector import Vector
-    with connection() as conn:
-        conn.execute("""
-          INSERT INTO ai_personnel (person_id, display_name, enrollment_authorized)
-          VALUES (%s, %s, TRUE)
-          ON CONFLICT (person_id) DO UPDATE SET
-            display_name = EXCLUDED.display_name,
-            enrollment_authorized = TRUE
-        """, (person_id, display_name))
-        conn.execute(
-            "INSERT INTO face_embeddings (person_id, embedding, model_name) VALUES (%s, %s, %s)",
-            (person_id, Vector(faces[0]["embedding"].tolist()), MODEL_NAME),
-        )
-    return {"success": True, "person_id": person_id, "embedding_dimensions": 512, "model": MODEL_NAME}
+    if len(faces) == 0:
+        raise HTTPException(422, "No clear face detected for ArcFace enrollment")
+    primary = max(faces, key=lambda f: (f["bbox"][2] - f["bbox"][0]) * (f["bbox"][3] - f["bbox"][1]))
+    emb_list = primary["embedding"].tolist()
+
+    if os.getenv("DATABASE_URL"):
+        from pgvector import Vector
+        with connection() as conn:
+            conn.execute("""
+              INSERT INTO ai_personnel (person_id, display_name, enrollment_authorized)
+              VALUES (%s, %s, TRUE)
+              ON CONFLICT (person_id) DO UPDATE SET
+                display_name = EXCLUDED.display_name,
+                enrollment_authorized = TRUE
+            """, (person_id, display_name))
+            conn.execute("DELETE FROM face_embeddings WHERE person_id = %s", (person_id,))
+            conn.execute(
+                "INSERT INTO face_embeddings (person_id, embedding, model_name) VALUES (%s, %s, %s)",
+                (person_id, Vector(emb_list), MODEL_NAME),
+            )
+    return {
+        "success": True,
+        "person_id": person_id,
+        "embedding_dimensions": 512,
+        "model": MODEL_NAME,
+        "embedding": emb_list,
+    }
+
+
+@app.delete("/v1/personnel/{person_id}")
+def delete_person(person_id: str, x_api_key: str | None = Header(default=None)):
+    require_api_key(x_api_key)
+    if os.getenv("DATABASE_URL"):
+        with connection() as conn:
+            conn.execute("DELETE FROM ai_personnel WHERE person_id = %s", (person_id,))
+    return {"success": True, "person_id": person_id}
+
 
 @app.post("/v1/search/image")
 async def search_image(
@@ -116,17 +179,27 @@ async def search_image(
         raise HTTPException(400, str(exc))
     if not faces:
         return {"faces_detected": 0, "matches": []}
-    threshold = float(os.getenv("MATCH_THRESHOLD", "0.55"))
+    threshold = float(os.getenv("MATCH_THRESHOLD", "0.45"))
     matches = []
     for face in faces:
-        candidates = best_matches(face["embedding"])
+        candidates = best_matches(face["embedding"], limit=10)
         matches.append({
             "bbox": face["bbox"],
+            "norm_box": face["norm_box"],
             "detection_score": face["det_score"],
+            "ear": face["ear"],
+            "yaw": face["yaw"],
             "candidates": [c for c in candidates if c["similarity"] >= threshold],
+            "all_scores": candidates,
         })
-    return {"faces_detected": len(faces), "model": MODEL_NAME, "matches": matches,
-            "note": "Similarity is a candidate-ranking signal, not proof of identity. Human review is required."}
+    return {
+        "faces_detected": len(faces),
+        "model": MODEL_NAME,
+        "embedding_dimensions": 512,
+        "matches": matches,
+        "note": "ArcFace cosine similarity is a candidate-ranking signal, not proof of identity. Human review is required.",
+    }
+
 
 @app.post("/v1/videos/analyze")
 async def analyze_video(
@@ -169,7 +242,7 @@ async def analyze_video(
                 timestamp = index / fps
                 for face in detected:
                     candidates = best_matches(face["embedding"], limit=3)
-                    threshold = float(os.getenv("MATCH_THRESHOLD", "0.55"))
+                    threshold = float(os.getenv("MATCH_THRESHOLD", "0.45"))
                     for candidate in candidates:
                         if candidate["similarity"] >= threshold:
                             record_sighting(camera_id, camera_name, candidate["person_id"],
@@ -184,8 +257,13 @@ async def analyze_video(
     finally:
         cap.release()
         os.unlink(temp_path)
-    return {"success": True, "frames_analyzed": frames_seen, "candidate_sightings": hits,
-            "human_review_required": True}
+    return {
+        "success": True,
+        "frames_analyzed": frames_seen,
+        "candidate_sightings": hits,
+        "human_review_required": True,
+    }
+
 
 class CameraInput(BaseModel):
     camera_id: str = Field(min_length=1, max_length=80)
@@ -200,6 +278,7 @@ class CameraInput(BaseModel):
             raise ValueError("Camera URL must use rtsp:// or rtsps:// and include a host")
         return value
 
+
 def camera_loop(camera_id, camera_name, rtsp_url, stop_event):
     cap = cv2.VideoCapture(rtsp_url, cv2.CAP_FFMPEG)
     interval = float(os.getenv("VIDEO_FRAME_INTERVAL_SECONDS", "1.0"))
@@ -213,15 +292,15 @@ def camera_loop(camera_id, camera_name, rtsp_url, stop_event):
                 faces = extract_embeddings(frame)
                 for face in faces:
                     for candidate in best_matches(face["embedding"], limit=1):
-                        if candidate["similarity"] >= float(os.getenv("MATCH_THRESHOLD", "0.55")):
+                        if candidate["similarity"] >= float(os.getenv("MATCH_THRESHOLD", "0.45")):
                             record_sighting(camera_id, camera_name, candidate["person_id"],
                                             candidate["similarity"], "live_rtsp")
             except Exception:
-                # Keep camera worker alive; operational logs should be collected by deployment.
                 pass
             stop_event.wait(interval)
     finally:
         cap.release()
+
 
 @app.post("/v1/cameras")
 def save_camera(camera: CameraInput, x_api_key: str | None = Header(default=None)):
@@ -234,6 +313,7 @@ def save_camera(camera: CameraInput, x_api_key: str | None = Header(default=None
             camera_name = EXCLUDED.camera_name, rtsp_url = EXCLUDED.rtsp_url, enabled = TRUE
         """, (camera.camera_id, camera.camera_name, camera.rtsp_url))
     return {"success": True, "camera_id": camera.camera_id}
+
 
 @app.post("/v1/cameras/{camera_id}/start")
 def start_camera(camera_id: str, x_api_key: str | None = Header(default=None)):
@@ -249,11 +329,15 @@ def start_camera(camera_id: str, x_api_key: str | None = Header(default=None)):
         if camera_id in workers and workers[camera_id]["thread"].is_alive():
             return {"success": True, "status": "already_running"}
         stop_event = threading.Event()
-        thread = threading.Thread(target=camera_loop,
-            args=(camera_id, row[0], row[1], stop_event), daemon=True)
+        thread = threading.Thread(
+            target=camera_loop,
+            args=(camera_id, row[0], row[1], stop_event),
+            daemon=True,
+        )
         workers[camera_id] = {"thread": thread, "stop": stop_event}
         thread.start()
     return {"success": True, "status": "starting"}
+
 
 @app.post("/v1/cameras/{camera_id}/stop")
 def stop_camera(camera_id: str, x_api_key: str | None = Header(default=None)):
@@ -264,6 +348,7 @@ def stop_camera(camera_id: str, x_api_key: str | None = Header(default=None)):
             return {"success": True, "status": "not_running"}
         worker["stop"].set()
     return {"success": True, "status": "stopping"}
+
 
 @app.get("/v1/sightings")
 def list_sightings(limit: int = 100, x_api_key: str | None = Header(default=None)):
@@ -276,6 +361,17 @@ def list_sightings(limit: int = 100, x_api_key: str | None = Header(default=None
           FROM ai_sightings s LEFT JOIN ai_personnel p ON p.person_id=s.person_id
           ORDER BY s.occurred_at DESC LIMIT %s
         """, (limit,)).fetchall()
-    return [{"id": r[0], "camera_id": r[1], "camera_name": r[2], "person_id": r[3],
-             "display_name": r[4], "similarity": float(r[5]), "occurred_at": r[6].isoformat(),
-             "source_type": r[7], "review_required": True} for r in rows]
+    return [
+        {
+            "id": r[0],
+            "camera_id": r[1],
+            "camera_name": r[2],
+            "person_id": r[3],
+            "display_name": r[4],
+            "similarity": float(r[5]),
+            "occurred_at": r[6].isoformat(),
+            "source_type": r[7],
+            "review_required": True,
+        }
+        for r in rows
+    ]

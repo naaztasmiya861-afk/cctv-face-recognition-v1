@@ -36,7 +36,7 @@ export default function LiveCameraTab() {
                   <span className="rec-dot" /> REC [LIVE CAMERA]
                 </div>
                 <div className="hud-sub">
-                  FPS: <span id="live-hud-fps">30</span> | ENGINE: NEURAL_128D
+                  FPS: <span id="live-hud-fps">30</span> | ENGINE: ARCFACE_512D
                 </div>
               </div>
               <div className="hud-top-right">LIVE</div>

@@ -361,12 +361,13 @@ class BiometricPhotoMatcher {
   }
 }
 
-// --- 4B. Neural Face Detection & Recognition Engine (for Live Laptop Camera) ---
+// --- 4B. ArcFace 512-D Cosine Detection & Recognition Engine (via InsightFace AI Service) ---
 class NeuralFaceEngine {
   constructor() {
     this.isReady = false;
     this.loadPromise = null;
-    this.descriptorCache = new Map(); // cacheKey -> Float32Array(128) | null
+    this.lastError = "";
+    this.descriptorCache = new Map(); // cacheKey -> Float32Array(512) | null
     this.pendingKeys = new Set();
     this.captureCanvas = document.createElement("canvas");
     this.captureCtx = this.captureCanvas.getContext("2d", { willReadFrequently: true });
@@ -374,38 +375,45 @@ class NeuralFaceEngine {
     this.padCtx = this.padCanvas.getContext("2d", { willReadFrequently: true });
     this.tileCanvas = document.createElement("canvas");
     this.tileCtx = this.tileCanvas.getContext("2d", { willReadFrequently: true });
+    // Cosine distance = 1 - cosineSimilarity(u, v) on 512-D ArcFace unit embeddings
     this.STRICT_THRESHOLD = 0.46;
     this.MATCH_THRESHOLD = 0.52;
     this.LIVE_CAMERA_THRESHOLD = 0.58;
     this.MARGIN_THRESHOLD = 0.06;
   }
 
-  async ensureLoaded() {
-    if (this.isReady) return true;
-    if (this.loadPromise) return this.loadPromise;
-    if (typeof window.faceapi === "undefined") {
-      console.warn("face-api.js is not available");
-      return false;
-    }
+  async ensureLoaded(force = false) {
+    if (this.isReady && !force) return true;
+    if (this.loadPromise && !force) return this.loadPromise;
 
     this.loadPromise = (async () => {
       try {
-        const modelUri = "/models";
-        await Promise.all([
-          window.faceapi.nets.tinyFaceDetector.loadFromUri(modelUri),
-          window.faceapi.nets.ssdMobilenetv1.loadFromUri(modelUri),
-          window.faceapi.nets.faceLandmark68Net.loadFromUri(modelUri),
-          window.faceapi.nets.faceRecognitionNet.loadFromUri(modelUri)
-        ]);
-        this.isReady = true;
+        const res = await fetch("/api/ai/health", { cache: "no-store", credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        const ready = Boolean(res.ok && data && data.model_enabled);
+        this.isReady = ready;
+
         const modelsPill = document.getElementById("models-status-pill");
-        if (modelsPill) {
-          modelsPill.innerText = "Models loaded";
-          modelsPill.classList.add("loaded");
+        if (ready) {
+          this.lastError = "";
+          if (modelsPill) {
+            modelsPill.innerText = "ArcFace 512-D Ready";
+            modelsPill.classList.add("loaded");
+          }
+          return true;
         }
-        return true;
+
+        this.lastError = res.ok
+          ? "ARCFACE MODEL DISABLED (SET ENABLE_FACE_MODEL=1 IN AI SERVICE)"
+          : "ARCFACE AI SERVICE UNAVAILABLE (START ai-service ON PORT 8000)";
+        if (modelsPill) {
+          modelsPill.innerText = res.ok ? "ArcFace Disabled" : "ArcFace Offline";
+          modelsPill.classList.remove("loaded");
+        }
+        this.loadPromise = null;
+        return false;
       } catch (err) {
-        console.error("Error loading neural face models:", err);
+        this.lastError = "ARCFACE AI SERVICE UNREACHABLE";
         this.loadPromise = null;
         return false;
       }
@@ -420,8 +428,104 @@ class NeuralFaceEngine {
   }
 
   getCachedDescriptor(person) {
+    if (!person) return null;
     const key = this.getPersonCacheKey(person);
-    return key ? (this.descriptorCache.get(key) || null) : null;
+    if (key && this.descriptorCache.has(key)) {
+      return this.descriptorCache.get(key) || null;
+    }
+    if (Array.isArray(person.vector) && person.vector.length === 512) {
+      const vec = new Float32Array(person.vector);
+      if (key) this.descriptorCache.set(key, vec);
+      return vec;
+    }
+    return null;
+  }
+
+  cosineSimilarity(a, b) {
+    if (!a || !b || a.length !== b.length || a.length === 0) return -1;
+    let dot = 0;
+    let normA = 0;
+    let normB = 0;
+    for (let i = 0; i < a.length; i++) {
+      const va = a[i];
+      const vb = b[i];
+      dot += va * vb;
+      normA += va * va;
+      normB += vb * vb;
+    }
+    const denom = Math.sqrt(normA) * Math.sqrt(normB);
+    return denom > 1e-8 ? dot / denom : -1;
+  }
+
+  cosineDistance(a, b) {
+    const sim = this.cosineSimilarity(a, b);
+    if (!Number.isFinite(sim)) return 1.0;
+    return 1.0 - Math.max(-1.0, Math.min(1.0, sim));
+  }
+
+  async sourceToJpegBlob(inputEl, enhanceContrast = false, forcePad = false) {
+    if (!inputEl) return null;
+    let srcW = 0;
+    let srcH = 0;
+    if (inputEl instanceof HTMLCanvasElement) {
+      srcW = inputEl.width;
+      srcH = inputEl.height;
+    } else if (inputEl instanceof HTMLVideoElement) {
+      srcW = inputEl.videoWidth;
+      srcH = inputEl.videoHeight;
+    } else {
+      srcW = inputEl.naturalWidth || inputEl.width || 0;
+      srcH = inputEl.naturalHeight || inputEl.height || 0;
+    }
+    if (!srcW || !srcH) return null;
+
+    const upScale = forcePad && srcW < 240 ? 2 : 1;
+    const scale = forcePad ? upScale : Math.min(1, 1024 / srcW);
+    const dw = Math.round(srcW * scale);
+    const dh = Math.round(srcH * scale);
+    const cw = forcePad ? Math.round(dw * 1.6) : dw;
+    const ch = forcePad ? Math.round(dh * 1.6) : dh;
+    const targetCanvas = forcePad ? this.padCanvas : this.captureCanvas;
+    const targetCtx = forcePad ? this.padCtx : this.captureCtx;
+
+    if (targetCanvas.width !== cw || targetCanvas.height !== ch) {
+      targetCanvas.width = cw;
+      targetCanvas.height = ch;
+    }
+    if (forcePad) {
+      targetCtx.fillStyle = "#1e293b";
+      targetCtx.fillRect(0, 0, cw, ch);
+    }
+    targetCtx.filter = enhanceContrast ? "contrast(1.16) saturate(1.05)" : "none";
+    targetCtx.drawImage(inputEl, Math.round((cw - dw) / 2), Math.round((ch - dh) / 2), dw, dh);
+    targetCtx.filter = "none";
+
+    return new Promise((resolve) => {
+      targetCanvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.88);
+    });
+  }
+
+  async callEmbedEndpoint(blob, minConfidence = 0.25) {
+    if (!blob) return null;
+    const form = new FormData();
+    form.append("image", blob, "frame.jpg");
+    form.append("min_confidence", String(minConfidence));
+    const res = await fetch("/api/ai/embed", {
+      method: "POST",
+      credentials: "same-origin",
+      body: form
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      if (res.status === 503) {
+        this.isReady = false;
+        this.lastError = errData.detail || errData.error || "ARCFACE AI SERVICE UNAVAILABLE";
+      }
+      return null;
+    }
+    this.isReady = true;
+    this.lastError = "";
+    return res.json();
   }
 
   async ensurePersonDescriptor(person) {
@@ -429,6 +533,11 @@ class NeuralFaceEngine {
     const key = this.getPersonCacheKey(person);
     if (this.descriptorCache.has(key)) {
       return this.descriptorCache.get(key);
+    }
+    if (Array.isArray(person.vector) && person.vector.length === 512) {
+      const vec = new Float32Array(person.vector);
+      this.descriptorCache.set(key, vec);
+      return vec;
     }
     if (this.pendingKeys.has(key)) return null;
 
@@ -445,43 +554,38 @@ class NeuralFaceEngine {
         el.src = person.photo;
       });
 
-      // Attempt 1: SSD Mobilenet directly on enrolled photo
-      let det = await window.faceapi
-        .detectSingleFace(img, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
-        .withFaceLandmarks()
-        .withFaceDescriptor();
+      const det = await this.extractDescriptorFromSource(img, 0.20, true);
+      const descriptor = det ? det.descriptor : null;
+      this.descriptorCache.set(key, descriptor);
 
-      // Attempt 2 & 3: Upscale small ID photos & add neutral padding around tightly-cropped portraits
-      if (!det && img.naturalWidth > 0 && img.naturalHeight > 0) {
-        const upScale = img.naturalWidth < 240 ? 2 : 1;
-        const w = img.naturalWidth * upScale;
-        const h = img.naturalHeight * upScale;
-        const padW = Math.round(w * 1.8);
-        const padH = Math.round(h * 1.8);
-        this.padCanvas.width = padW;
-        this.padCanvas.height = padH;
-        this.padCtx.fillStyle = "#1e293b";
-        this.padCtx.fillRect(0, 0, padW, padH);
-        this.padCtx.drawImage(img, Math.round((padW - w) / 2), Math.round((padH - h) / 2), w, h);
+      // Persist upgraded 512-D ArcFace vector to PostgreSQL + pgvector
+      if (descriptor) {
+        person.vector = Array.from(descriptor);
+        fetch("/api/gallery", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(person)
+        }).catch(() => {});
 
-        det = await window.faceapi
-          .detectSingleFace(this.padCanvas, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.18 }))
-          .withFaceLandmarks()
-          .withFaceDescriptor();
-
-        if (!det) {
-          det = await window.faceapi
-            .detectSingleFace(this.padCanvas, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.18 }))
-            .withFaceLandmarks()
-            .withFaceDescriptor();
+        const blob = await this.sourceToJpegBlob(img, false, true);
+        if (blob) {
+          const form = new FormData();
+          form.append("person_id", person.id);
+          form.append("display_name", person.name);
+          form.append("authorization_confirmed", "true");
+          form.append("image", blob, `${person.id}.jpg`);
+          fetch("/api/ai/personnel/enroll", {
+            method: "POST",
+            credentials: "same-origin",
+            body: form
+          }).catch(() => {});
         }
       }
 
-      const descriptor = det ? det.descriptor : null;
-      this.descriptorCache.set(key, descriptor);
       return descriptor;
     } catch (err) {
-      console.warn("Could not extract neural descriptor for", person.name, err);
+      console.warn("Could not extract ArcFace 512-D descriptor for", person.name, err);
       this.descriptorCache.set(key, null);
       return null;
     } finally {
@@ -612,21 +716,28 @@ class NeuralFaceEngine {
     return Math.round(raw * 100);
   }
 
-  async extractDescriptorFromSource(inputEl) {
+  async extractDescriptorFromSource(inputEl, minConfidence = 0.20, allowPadRetry = true) {
     const ok = await this.ensureLoaded();
     if (!ok || !inputEl) return null;
     try {
-      let det = await window.faceapi
-        .detectSingleFace(inputEl, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.20 }))
-        .withFaceLandmarks()
-        .withFaceDescriptor();
-      if (!det) {
-        det = await window.faceapi
-          .detectSingleFace(inputEl, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.16 }))
-          .withFaceLandmarks()
-          .withFaceDescriptor();
+      let blob = await this.sourceToJpegBlob(inputEl, false, false);
+      let data = await this.callEmbedEndpoint(blob, minConfidence);
+      if ((!data || !Array.isArray(data.faces) || data.faces.length === 0) && allowPadRetry) {
+        blob = await this.sourceToJpegBlob(inputEl, false, true);
+        data = await this.callEmbedEndpoint(blob, Math.min(minConfidence, 0.15));
       }
-      return det || null;
+      if (!data || !Array.isArray(data.faces) || data.faces.length === 0) return null;
+      const faces = [...data.faces].sort(
+        (a, b) => (b.norm_box.width * b.norm_box.height) - (a.norm_box.width * a.norm_box.height)
+      );
+      const top = faces[0];
+      return {
+        descriptor: new Float32Array(top.embedding),
+        normBox: top.norm_box,
+        score: top.det_score || 0,
+        ear: top.ear ?? null,
+        yaw: top.yaw ?? null
+      };
     } catch (e) {
       return null;
     }
@@ -652,78 +763,36 @@ class NeuralFaceEngine {
     const minConfidence = options.minConfidence || 0.30;
     const minBoxSize = options.minBoxSize || 20;
 
-    // Use up to 1024px width preserving aspect ratio so small faces remain detectable
-    const scale = Math.min(1, 1024 / vw);
-    const cw = Math.round(vw * scale);
-    const ch = Math.round(vh * scale);
-    if (this.captureCanvas.width !== cw || this.captureCanvas.height !== ch) {
-      this.captureCanvas.width = cw;
-      this.captureCanvas.height = ch;
-    }
-    this.captureCtx.filter = options.enhanceContrast ? "contrast(1.16) saturate(1.05)" : "none";
-    this.captureCtx.drawImage(videoElem, 0, 0, cw, ch);
-    this.captureCtx.filter = "none";
+    const blob = await this.sourceToJpegBlob(videoElem, Boolean(options.enhanceContrast), false);
+    if (!blob) return [];
 
-    const detOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 8 });
-    const fullDets = await window.faceapi
-      .detectAllFaces(this.captureCanvas, detOpts)
-      .withFaceLandmarks()
-      .withFaceDescriptors();
+    const data = await this.callEmbedEndpoint(blob, minConfidence);
+    if (!data || !Array.isArray(data.faces)) return [];
 
+    const cw = this.captureCanvas.width || vw;
+    const ch = this.captureCanvas.height || vh;
     const collected = [];
-    const pushDetections = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, scaleX, scaleY, refW, refH) => {
-      dets.forEach(d => {
-        if (!this.isPlausibleFace(d, minBoxSize)) return;
-        if (options.validateTexture && !this.hasValidFaceStructureAndTexture(srcCtx, srcW, srcH, d.detection.box)) return;
-        const normBox = {
-          x: Math.max(0, (srcOffsetX + d.detection.box.x / scaleX) / refW),
-          y: Math.max(0, (srcOffsetY + d.detection.box.y / scaleY) / refH),
-          width: Math.min(1, (d.detection.box.width / scaleX) / refW),
-          height: Math.min(1, (d.detection.box.height / scaleY) / refH)
-        };
-        if (options.minVideoBoxPx && normBox.height * refH < options.minVideoBoxPx) return;
-        const liveness = this.computeLivenessTelemetry(d);
-        collected.push({
-          normBox,
-          score: d.detection.score || 0,
-          descriptor: d.descriptor,
-          ear: liveness.ear,
-          yaw: liveness.yaw
-        });
+
+    for (const face of data.faces) {
+      const nb = face.norm_box;
+      if (!nb) continue;
+      if (nb.width * cw < minBoxSize || nb.height * ch < minBoxSize) continue;
+      const aspect = (nb.width * cw) / Math.max(1, nb.height * ch);
+      if (aspect < 0.55 || aspect > 1.38) continue;
+      if (options.minVideoBoxPx && nb.height * vh < options.minVideoBoxPx) continue;
+      if (options.validateTexture) {
+        const pxBox = { x: nb.x * cw, y: nb.y * ch, width: nb.width * cw, height: nb.height * ch };
+        if (!this.hasValidFaceStructureAndTexture(this.captureCtx, cw, ch, pxBox)) continue;
+      }
+      collected.push({
+        normBox: nb,
+        score: face.det_score || 0,
+        descriptor: new Float32Array(face.embedding),
+        ear: face.ear ?? null,
+        yaw: face.yaw ?? null
       });
-    };
-
-    pushDetections(fullDets, this.captureCtx, cw, ch, 0, 0, scale, scale, vw, vh);
-
-    // Zoomed 3x2 native-resolution overlapping tiles directly from videoElem for wide street/traffic videos
-    if (options.tiledScan && vw >= 640 && vh >= 360) {
-      const srcTileW = Math.round(vw * 0.38);
-      const srcTileH = Math.round(vh * 0.54);
-      const tileScale = Math.min(1, 800 / srcTileW);
-      const tw = Math.round(srcTileW * tileScale);
-      const th = Math.round(srcTileH * tileScale);
-      if (this.tileCanvas.width !== tw || this.tileCanvas.height !== th) {
-        this.tileCanvas.width = tw;
-        this.tileCanvas.height = th;
-      }
-
-      const xStarts = [0, Math.round((vw - srcTileW) / 2), vw - srcTileW];
-      const yStarts = [0, vh - srcTileH];
-      const tileDetOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence: Math.max(minConfidence, 0.66), maxResults: 8 });
-
-      for (const oy of yStarts) {
-        for (const ox of xStarts) {
-          this.tileCtx.drawImage(videoElem, ox, oy, srcTileW, srcTileH, 0, 0, tw, th);
-          const tileDets = await window.faceapi
-            .detectAllFaces(this.tileCanvas, tileDetOpts)
-            .withFaceLandmarks()
-            .withFaceDescriptors();
-          pushDetections(tileDets, this.tileCtx, tw, th, ox, oy, tileScale, tileScale, vw, vh);
-        }
-      }
     }
 
-    // Deduplicate overlapping detections from full-frame and zoomed tiles (prefer higher confidence)
     collected.sort((a, b) => b.score - a.score);
     const merged = [];
     for (const item of collected) {
@@ -743,17 +812,16 @@ class NeuralFaceEngine {
       return { isFound: false, matchedPerson: null, targetPerson: null, distance: 1.0 };
     }
 
-    // Reject weak/blurry/helmeted face detections from falsely triggering a 100% GREEN match
     const qualityOk = detScore >= minMatchScore;
 
-    // Compare against all enrolled profiles to find closest and runner-up distances
+    // Compare 512-D ArcFace embeddings via Cosine Distance (1 - cosineSimilarity)
     const scores = [];
     let targetDist = Infinity;
 
     for (const person of gallery) {
       const desc = this.getCachedDescriptor(person);
       if (!desc) continue;
-      const dist = window.faceapi.euclideanDistance(descriptor, desc);
+      const dist = this.cosineDistance(descriptor, desc);
       scores.push({ person, dist });
       if (targetPerson && person.id === targetPerson.id) {
         targetDist = dist;
@@ -782,7 +850,6 @@ class NeuralFaceEngine {
       };
     }
 
-    // Auto-scan mode: return closest enrolled profile only when strictly matched & separated from others
     if (selectedMatchTarget === "auto" && best) {
       const minStrictMargin = Math.min(0.04, this.MARGIN_THRESHOLD);
       const strictMarginOk = !second || (second.dist - best.dist >= minStrictMargin);
@@ -1553,7 +1620,7 @@ class CCTVVisionSearchApp {
 
     const modelsPill = document.getElementById("models-status-pill");
     if (modelsPill && !this.neuralEngine.isReady) {
-      modelsPill.innerText = "Loading models...";
+      modelsPill.innerText = "Connecting ArcFace...";
     }
 
     const switchToTab = (tabId, titleText) => {
@@ -1989,7 +2056,7 @@ class CCTVVisionSearchApp {
 
       const hudTopLeft = document.querySelector("#tab-investigation .hud-top-left");
       if (hudTopLeft) {
-        hudTopLeft.innerHTML = `<span class="rec-dot"></span> REC [LIVE CAMERA]<div class="hud-sub">FPS: <span id="hud-fps">30</span> | ENGINE: NEURAL_128D</div>`;
+        hudTopLeft.innerHTML = `<span class="rec-dot"></span> REC [LIVE CAMERA]<div class="hud-sub">FPS: <span id="hud-fps">30</span> | ENGINE: ARCFACE_512D</div>`;
       }
 
       await this.neuralEngine.ensureLoaded();
@@ -2372,19 +2439,24 @@ class CCTVVisionSearchApp {
       initials,
       photo,
       baseFeatureSeed: seed,
-      enrolledAt: "Just now (Live Database)",
-      photosCount: 3,
-      vector: VisionMath.generateEmbedding(seed, 0.0)
+      enrolledAt: "Just now (ArcFace 512-D DB)",
+      photosCount: 1,
+      vector: []
     };
+
+    if (this.customUploadedPhotoData && this.neuralEngine) {
+      await this.neuralEngine.ensurePersonDescriptor(newPerson);
+    }
 
     this.gallery.push(newPerson);
     this.saveGalleryToStorage();
 
-    // Persist to Server Database
+    // Persist to PostgreSQL Database
     try {
       await fetch("/api/gallery", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
         body: JSON.stringify(newPerson)
       });
     } catch (e) {
@@ -2413,12 +2485,24 @@ class CCTVVisionSearchApp {
     const confirmed = confirm(`Are you sure you want to delete ${person.name} (${person.badge}) from the database?\n\nTheir vector embedding will be purged and they will immediately be flagged as an UNIDENTIFIED subject if seen on camera.`);
     if (!confirmed) return;
 
+    const personKey = this.neuralEngine ? this.neuralEngine.getPersonCacheKey(person) : null;
+    if (personKey && this.neuralEngine) {
+      this.neuralEngine.descriptorCache.delete(personKey);
+    }
+
     this.gallery = this.gallery.filter(p => p.id !== personId);
     this.saveGalleryToStorage();
 
-    // Delete from Server Database
+    // Delete from PostgreSQL & pgvector AI Service
     try {
-      await fetch(`/api/gallery/${encodeURIComponent(personId)}`, { method: "DELETE" });
+      await fetch(`/api/gallery/${encodeURIComponent(personId)}`, {
+        method: "DELETE",
+        credentials: "same-origin"
+      });
+      await fetch(`/api/ai/personnel/${encodeURIComponent(personId)}`, {
+        method: "DELETE",
+        credentials: "same-origin"
+      });
     } catch (e) {
       console.warn("Could not delete from server database:", e.message);
     }
@@ -3391,7 +3475,7 @@ class CCTVVisionSearchApp {
       if (liveHudEl) {
         if (!this.neuralEngine.isReady) {
           liveHudEl.className = "live-hud-status";
-          liveHudEl.innerText = "LOADING NEURAL FACE RECOGNITION MODELS...";
+          liveHudEl.innerText = this.neuralEngine.lastError || "CONNECTING TO ARCFACE 512-D SERVICE...";
         } else if (primaryMatch.isAuthorized && primaryMatch.person) {
           const p = primaryMatch.person;
           liveHudEl.className = "live-hud-status found";
@@ -3416,7 +3500,7 @@ class CCTVVisionSearchApp {
       if (hudElem) {
         if (!this.neuralEngine.isReady) {
           hudElem.className = "hud-bottom-left";
-          hudElem.innerText = "LOADING NEURAL FACE RECOGNITION MODELS...";
+          hudElem.innerText = this.neuralEngine.lastError || "CONNECTING TO ARCFACE 512-D SERVICE...";
         } else if (primaryMatch.isAuthorized && primaryMatch.person) {
           const p = primaryMatch.person;
           hudElem.className = "hud-bottom-left status-found";

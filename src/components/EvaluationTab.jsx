@@ -207,13 +207,13 @@ export default function EvaluationTab() {
     }
 
     setIsRunning(true);
-    setProgressText("Loading FaceNet / ResNet-34 biometric models...");
+    setProgressText("Connecting to ArcFace 512-D (InsightFace buffalo_l) backend...");
 
     try {
       const engine = app.neuralEngine;
-      const loaded = await engine.ensureLoaded();
+      const loaded = await engine.ensureLoaded(true);
       if (!loaded) {
-        setProgressText("Failed to load face-api.js weights.");
+        setProgressText(engine.lastError || "ArcFace AI service is offline or disabled (ENABLE_FACE_MODEL=1 required).");
         setIsRunning(false);
         return;
       }
@@ -268,10 +268,10 @@ export default function EvaluationTab() {
             const det = await engine.extractDescriptorFromSource(canvas);
             const probeDesc = det ? det.descriptor : null;
 
-            // Compute distance to every enrolled identity -> 1 genuine trial + (N-1) impostor trials
+            // Compute ArcFace 512-D Cosine Distance (1 - cosineSimilarity) to every enrolled identity
             const allScores = enrolledWithDesc.map((candidate) => {
               const candDesc = engine.getCachedDescriptor(candidate);
-              const dist = probeDesc && candDesc ? window.faceapi.euclideanDistance(probeDesc, candDesc) : Infinity;
+              const dist = probeDesc && candDesc ? engine.cosineDistance(probeDesc, candDesc) : Infinity;
               return { candidate, dist };
             });
 
@@ -313,7 +313,7 @@ export default function EvaluationTab() {
 
         const allScores = enrolledWithDesc.map((candidate) => {
           const candDesc = engine.getCachedDescriptor(candidate);
-          const dist = probeDesc && candDesc ? window.faceapi.euclideanDistance(probeDesc, candDesc) : Infinity;
+          const dist = probeDesc && candDesc ? engine.cosineDistance(probeDesc, candDesc) : Infinity;
           return { candidate, dist };
         });
 
@@ -382,7 +382,7 @@ export default function EvaluationTab() {
 
   const exportEvaluationCSV = () => {
     if (!results) return;
-    let csv = "Source,Condition,Probe,Target,IsGenuine,FaceDetected,EuclideanDistance,RunnerUpMargin,AcceptedAtThreshold\n";
+    let csv = "Source,Condition,Probe,Target,IsGenuine,FaceDetected,ArcFaceCosineDistance,RunnerUpMargin,AcceptedAtThreshold\n";
     results.trials.forEach((t) => {
       const accepted =
         t.detected &&
@@ -409,7 +409,7 @@ export default function EvaluationTab() {
           <h3>Empirical Biometric Model Evaluation</h3>
           <p className="eval-sub">
             Measures actual False Acceptance Rate (FAR), False Rejection Rate (FRR), Equal Error Rate (EER), Precision,
-            Recall, and environmental robustness across real 128-D face embeddings.
+            Recall, and environmental robustness across real 512-D ArcFace embeddings (Cosine Distance).
           </p>
         </div>
         <div className="eval-header-actions">

@@ -1,4 +1,3 @@
-import Script from "next/script";
 import "./globals.css";
 
 export const metadata = {
@@ -18,7 +17,6 @@ export default function RootLayout({ children }) {
         />
       </head>
       <body>
-        <Script src="/vendor/face-api.js" strategy="beforeInteractive" />
         {children}
       </body>
     </html>
