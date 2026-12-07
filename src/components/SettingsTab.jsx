@@ -1,51 +1,6 @@
 "use client";
 
 export default function SettingsTab() {
-  const downloadHtmlReport = async () => {
-    try {
-      const res = await fetch("/docs/ARCFACE_MIGRATION.md", { cache: "no-store" });
-      if (!res.ok) return;
-      const mdText = await res.text();
-      const escaped = mdText
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-      const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Euclidean to ArcFace Migration Documentation</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 920px; margin: 40px auto; padding: 0 24px; color: #0f172a; line-height: 1.6; }
-    h1, h2 { color: #1e293b; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; }
-    pre { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; white-space: pre-wrap; word-break: break-word; font-family: "JetBrains Mono", Consolas, monospace; font-size: 13px; }
-    .print-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
-    .print-btn { background: #2563eb; color: #fff; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
-    @media print { .print-bar { display: none; } }
-  </style>
-</head>
-<body>
-  <div class="print-bar">
-    <strong>CCTV Vision Search — Architecture Documentation</strong>
-    <button class="print-btn" onclick="window.print()">Print / Save as PDF</button>
-  </div>
-  <pre>${escaped}</pre>
-</body>
-</html>`;
-      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "Euclidean_to_ArcFace_Migration.html";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      // ignore fetch error
-    }
-  };
-
   return (
     <section id="tab-architecture" className="tab-pane">
       <div className="settings-stack">
@@ -175,22 +130,26 @@ export default function SettingsTab() {
 
           <div className="recognition-footer">
             <a
-              href="/docs/ARCFACE_MIGRATION.md"
-              download="Euclidean_to_ArcFace_Migration.md"
+              href="/docs/ARCFACE_MIGRATION.pdf"
+              download="Euclidean_to_ArcFace_Migration.pdf"
               className="btn btn-primary"
             >
-              Download Markdown (.md)
+              Download PDF
             </a>
-            <button type="button" className="btn btn-secondary" onClick={downloadHtmlReport}>
-              Download Printable HTML
-            </button>
             <a
-              href="/docs/ARCFACE_MIGRATION.md"
+              href="/docs/ARCFACE_MIGRATION.pdf"
               target="_blank"
               rel="noopener noreferrer"
               className="btn btn-secondary"
             >
-              Open Document
+              Open PDF
+            </a>
+            <a
+              href="/docs/ARCFACE_MIGRATION.md"
+              download="Euclidean_to_ArcFace_Migration.md"
+              className="btn btn-secondary"
+            >
+              Download Markdown (.md)
             </a>
           </div>
         </div>
