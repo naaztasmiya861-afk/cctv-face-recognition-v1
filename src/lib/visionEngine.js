@@ -459,7 +459,8 @@ class NeuralFaceEngine {
     if (key && this.descriptorCache.has(key)) {
       return this.descriptorCache.get(key) || null;
     }
-    if (Array.isArray(person.vector) && person.vector.length === 512) {
+    // Only trust a persisted 512-D vector when explicitly tagged by the current ArcFace extractor
+    if (person.vectorModel === "arcface_w600k_mbf_v1" && Array.isArray(person.vector) && person.vector.length === 512) {
       const vec = new Float32Array(person.vector);
       if (key) this.descriptorCache.set(key, vec);
       return vec;
@@ -601,7 +602,7 @@ class NeuralFaceEngine {
     if (this.descriptorCache.has(key)) {
       return this.descriptorCache.get(key);
     }
-    if (Array.isArray(person.vector) && person.vector.length === 512) {
+    if (person.vectorModel === "arcface_w600k_mbf_v1" && Array.isArray(person.vector) && person.vector.length === 512) {
       const vec = new Float32Array(person.vector);
       this.descriptorCache.set(key, vec);
       return vec;
@@ -627,6 +628,7 @@ class NeuralFaceEngine {
 
       if (descriptor) {
         person.vector = Array.from(descriptor);
+        person.vectorModel = "arcface_w600k_mbf_v1";
         fetch("/api/gallery", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
