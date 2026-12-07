@@ -1,7 +1,7 @@
 # Face Recognition Migration Guide: ResNet-34 Euclidean Distance to ArcFace 512-D Cosine Similarity
 
 **Project:** CCTV Historical Facial Recognition & Sighting Search (`cctv-vision-search-nextjs`)  
-**Migration Scope:** Browser Inference Engine, Empirical Evaluation Suite, UI Labels, and Backend AI Service Integration  
+**Migration Scope:** Browser Inference Engine, Empirical Evaluation Suite, and UI Labels  
 
 ---
 
@@ -11,17 +11,15 @@ This project originally matched faces in the browser using **`face-api.js` `face
 
 The recognition engine was converted to **ArcFace 512-D Cosine Similarity** while keeping the existing Next.js application, UI workflow, PostgreSQL persistence, liveness telemetry, and face/landmark detectors intact:
 
-- **Standalone Browser / Static Deployment (`src/lib/visionEngine.js`):** Runs InsightFace MobileFaceNet ArcFace (**`w600k_mbf.onnx`**, `512-D`) directly inside the browser via **`onnxruntime-web`** (WASM), paired with explicit 5-point similarity alignment (`112x112`) and L2-normalized **Cosine Distance**.
-- **Optional Python AI Service (`ai-service/`):** Uses InsightFace **`buffalo_l`** (`512-D` `normed_embedding`) with Next.js API proxies for enrollment, embedding extraction, search, and RTSP/video analysis.
+- **Standalone Browser Engine (`src/lib/visionEngine.js`):** Runs InsightFace MobileFaceNet ArcFace (**`w600k_mbf.onnx`**, `512-D`) directly inside the browser via **`onnxruntime-web`** (WASM), paired with explicit 5-point similarity alignment (`112x112`) and L2-normalized **Cosine Distance**.
 
 ---
 
 ## 2. Before vs. After Architecture Comparison
 
-| Component | Previous Engine (`1e80cb6`) | Current ArcFace Engine (`bfb935f`) |
+| Component | Previous Engine (`1e80cb6`) | Current ArcFace Engine |
 | --- | --- | --- |
 | **Recognition Model (Browser)** | `face-api.js` `faceRecognitionNet` (`face_recognition_model.bin`) | InsightFace ArcFace `w600k_mbf.onnx` via `onnxruntime-web` (`^1.31.1`) |
-| **Recognition Model (Backend AI Service)** | InsightFace `buffalo_l` scaffold | InsightFace `buffalo_l` + `/v1/embeddings/extract` & `DELETE /v1/personnel/{id}` |
 | **Face & Landmark Detectors (Kept)** | `ssdMobilenetv1`, `tinyFaceDetector`, `faceLandmark68Net` | `ssdMobilenetv1`, `tinyFaceDetector`, `faceLandmark68Net` |
 | **Embedding Dimensionality** | `128-D` (`Float32Array(128)`) | `512-D` L2-normalized unit vector (`Float32Array(512)`) |
 | **Face Alignment Method** | Built-in `face-api.js` descriptor crop | Explicit 5-point similarity affine warp (`ARCFACE_REF_PTS`, `112x112` RGB) |
@@ -104,13 +102,8 @@ Inside `NeuralFaceEngine`:
   - Updated UI copy and CSV export header (`ArcFaceCosineDistance`).
 - **`src/components/InvestigationTab.jsx`, `src/components/LiveCameraTab.jsx`, `src/components/Modals.jsx`:**
   - Updated metric labels to `ArcFace 512-D Cosine`, HUD engine status to `ENGINE: ARCFACE_512D`, and enrollment photo hints to `512-D ArcFace embedding`.
-
-### Step 4: Backend AI Service Alignment
-- **`ai-service/app/recognition.py` & `ai-service/app/main.py`:**
-  - Added `norm_box`, `ear`, and `yaw` fields to extracted face payloads.
-  - Added `POST /v1/embeddings/extract` and `DELETE /v1/personnel/{person_id}`.
-- **Next.js API Proxy Routes:**
-  - Added `src/app/api/ai/embed/route.js` and `src/app/api/ai/personnel/[id]/route.js`.
+- **`src/components/SettingsTab.jsx`:**
+  - Added direct Markdown and printable HTML documentation download actions inside Settings.
 
 ---
 
@@ -118,13 +111,13 @@ Inside `NeuralFaceEngine`:
 
 | Commit | Summary |
 | --- | --- |
-| `8e77503` | Switch face recognition engine and evaluation to ArcFace 512-D cosine similarity via InsightFace AI service + API proxy routes |
 | `2407e40` | Run standalone browser ArcFace 512-D cosine recognition via ONNX Runtime Web (`w600k_mbf.onnx` + `public/ort/`) |
 | `905379d` | Ignore untagged legacy vectors so enrolled photos always extract real 512-D ArcFace embeddings |
 | `6e53e24` | Prevent UI and playback stalls during uploaded video ArcFace scanning (`yieldToUI`, throttling, background gallery prewarm) |
 | `d229031` | Freeze `frameCanvas` per scan and map 5-point landmarks directly for zoomed street tiles |
 | `eb1d85b` | Increase multi-face detection capacity (`maxResults: 15`, `maxEmbeds: 10`) |
 | `bfb935f` | Eliminate background wall false positives and single-frame false match locks |
+| `b8bfd65` | Add Euclidean to ArcFace migration documentation with Settings download options |
 
 ---
 
