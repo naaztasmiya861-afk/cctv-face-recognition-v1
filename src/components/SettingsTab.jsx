@@ -1,7 +1,5 @@
 "use client";
 
-import AIServiceStatus from "@/components/AIServiceStatus";
-
 export default function SettingsTab() {
   const downloadHtmlReport = async () => {
     try {
@@ -51,7 +49,6 @@ export default function SettingsTab() {
   return (
     <section id="tab-architecture" className="tab-pane">
       <div className="settings-stack">
-        <AIServiceStatus />
         <p className="settings-device-note">Changes apply to this device after you save.</p>
 
         <div className="card recognition-card">
