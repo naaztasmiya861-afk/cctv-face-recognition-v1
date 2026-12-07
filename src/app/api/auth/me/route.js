@@ -8,7 +8,7 @@ export async function GET(request) {
     return NextResponse.json({ authenticated: false }, { status: 200 });
   }
 
-  const officer = findOfficerWithHash(officerId);
+  const officer = await findOfficerWithHash(officerId);
   if (!officer || !officer.active) {
     const res = NextResponse.json({ authenticated: false }, { status: 200 });
     res.headers.set("Set-Cookie", clearSessionCookie());

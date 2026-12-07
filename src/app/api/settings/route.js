@@ -3,14 +3,14 @@ import { requireActiveOfficer } from "@/lib/auth";
 import { findOfficerWithHash, getRecognitionSettings, saveRecognitionSettings } from "@/lib/db";
 
 export async function GET(request) {
-  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+  if (!(await requireActiveOfficer(request, findOfficerWithHash))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  return NextResponse.json(getRecognitionSettings());
+  return NextResponse.json(await getRecognitionSettings());
 }
 
 export async function POST(request) {
-  if (!requireActiveOfficer(request, findOfficerWithHash)) {
+  if (!(await requireActiveOfficer(request, findOfficerWithHash))) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
@@ -19,7 +19,7 @@ export async function POST(request) {
       const n = Number(val);
       return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
     };
-    const saved = saveRecognitionSettings({
+    const saved = await saveRecognitionSettings({
       strict: clamp(body.strict, 0.3, 0.7, 0.46),
       video: clamp(body.video, 0.3, 0.75, 0.52),
       live: clamp(body.live, 0.35, 0.8, 0.58),

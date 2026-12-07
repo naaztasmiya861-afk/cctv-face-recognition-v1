@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: vision-search-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vision_search
+      POSTGRES_USER: vision_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-this-password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - vision_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vision_user -d vision_search"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai-service:
+    build: ./ai-service
+    container_name: vision-search-ai
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://vision_user:${POSTGRES_PASSWORD:-change-this-password}@postgres:5432/vision_search
+      AI_API_KEY: ${AI_API_KEY:-}
+      FRONTEND_ORIGINS: http://localhost:3000
+      INSIGHTFACE_MODEL_NAME: ${INSIGHTFACE_MODEL_NAME:-buffalo_l}
+      INSIGHTFACE_MODEL_ROOT: /service
+      ENABLE_FACE_MODEL: ${ENABLE_FACE_MODEL:-0}
+      MATCH_THRESHOLD: ${MATCH_THRESHOLD:-0.55}
+      VIDEO_FRAME_INTERVAL_SECONDS: ${VIDEO_FRAME_INTERVAL_SECONDS:-1.0}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./ai-service/models:/service/models:ro
+
+volumes:
+  vision_pgdata:

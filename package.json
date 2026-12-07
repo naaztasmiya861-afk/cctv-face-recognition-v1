@@ -5,11 +5,18 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3000"
+    "start": "next start -p 3000",
+    "ai:up": "docker compose -f docker-compose.ai.yml up --build",
+    "ai:down": "docker compose -f docker-compose.ai.yml down",
+    "db:init": "node scripts/init-postgres.js",
+    "db:migrate:sqlite": "node scripts/migrate-sqlite-to-postgres.js",
+    "db:up": "docker compose -f docker-compose.db.yml up -d",
+    "db:down": "docker compose -f docker-compose.db.yml down"
   },
   "dependencies": {
     "next": "^15.2.4",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "pg": "^8.13.1"
   }
 }

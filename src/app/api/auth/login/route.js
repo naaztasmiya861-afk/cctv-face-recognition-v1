@@ -12,13 +12,13 @@ export async function POST(request) {
       return NextResponse.json({ error: "Officer ID and password are required." }, { status: 400 });
     }
 
-    const officer = findOfficerWithHash(id);
+    const officer = await findOfficerWithHash(id);
     if (!officer) {
       return NextResponse.json({ error: "Invalid Officer ID or password." }, { status: 401 });
     }
 
     if (!officer.active) {
-      const activeFallback = listOfficersPublic().find((o) => o.active);
+      const activeFallback = (await listOfficersPublic()).find((o) => o.active);
       return NextResponse.json(
         {
           error: activeFallback

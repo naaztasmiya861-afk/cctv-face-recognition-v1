@@ -3217,3 +3217,13 @@ body {
   color: #64748b;
   margin-top: 4px;
 }
+
+/* AI service status panel */
+.ai-service-card { padding: 20px; }
+.ai-service-status-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:14px 0; }
+.ai-service-status-row .btn { margin-left:auto; }
+.ai-service-dot { width:9px; height:9px; border-radius:50%; display:inline-block; }
+.ai-service-dot.online { background:#16a34a; box-shadow:0 0 0 4px rgba(22,163,74,.12); }
+.ai-service-dot.offline { background:#dc2626; box-shadow:0 0 0 4px rgba(220,38,38,.12); }
+.ai-service-meta { display:flex; flex-wrap:wrap; gap:18px; font-size:13px; color:var(--muted,#64748b); }
+.ai-service-meta strong { color:var(--foreground,#e2e8f0); }

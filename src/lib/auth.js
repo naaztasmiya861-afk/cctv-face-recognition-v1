@@ -121,9 +121,9 @@ export function getOfficerIdFromRequest(request) {
   return null;
 }
 
-export function requireActiveOfficer(request, findOfficerWithHashFn) {
+export async function requireActiveOfficer(request, findOfficerWithHashFn) {
   const officerId = getOfficerIdFromRequest(request);
   if (!officerId) return null;
-  const officer = findOfficerWithHashFn(officerId);
+  const officer = await findOfficerWithHashFn(officerId);
   return officer && officer.active ? officer : null;
 }

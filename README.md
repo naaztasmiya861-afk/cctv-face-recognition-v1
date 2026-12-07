@@ -1,6 +1,41 @@
+# Updated AI backend (added)
+
+This update preserves the original Next.js dashboard and adds a separate Python AI service.
+
+## Database change
+
+The Next.js application database has been migrated from SQLite to PostgreSQL. PostgreSQL stores personnel, officers, recognition settings and sightings. The legacy `database/gallery.json` file is retained only as a one-time import seed when the PostgreSQL personnel table is empty.
+
+Setup instructions: see [`POSTGRESQL_SETUP.md`](./POSTGRESQL_SETUP.md).
+
+## New target architecture
+
+- Existing UI: Next.js 15 + React 19 (preserved)
+- AI API: Python + FastAPI
+- Detection/recognition: SCRFD detector + ArcFace-based InsightFace model pack (only after model licensing is verified)
+- Runtime/video: ONNX Runtime + OpenCV + FFmpeg
+- Production data store: PostgreSQL + pgvector
+- Camera input: RTSP/RTSPS
+- New authenticated Next.js proxy routes: `/api/ai/health`, `/api/ai/search`, `/api/ai/personnel/enroll`, `/api/ai/videos/analyze`
+
+## Run the new services
+
+1. Install Docker Desktop.
+2. Copy root `.env.example` to `.env`; change the database password in both variables.
+3. Follow `ai-service/README.md` for obtaining and placing properly licensed model weights.
+4. Start services with `npm run ai:up`.
+5. Open `http://localhost:8000/health` and `http://localhost:8000/docs`.
+6. Run the existing web app separately with `npm install` and `npm run dev`.
+
+The Settings screen now includes an AI service health panel. The browser calls authenticated Next.js routes; the AI service key stays server-side.
+
+## Important migration status
+
+This is an additive backend foundation, not a claim that every existing browser workflow has already been migrated. The existing `src/lib/visionEngine.js` and `face-api.js` prototype still power the current Personnel/Live Camera/Investigation UI. The new Python service has real inference endpoints, historical-video processing and RTSP worker endpoints, but the existing UI's enrollment and camera/video workflows still need to be connected to those endpoints and tested with authorized model weights and real cameras. The current Next.js application now uses PostgreSQL for personnel, officers, recognition settings and sightings. The Python AI service also uses the same PostgreSQL database for its separate AI tables and pgvector embeddings. See `POSTGRESQL_SETUP.md` for setup and optional SQLite migration instructions.
+
 # Vision Search — CCTV Face Recognition & Verification
 
-An enterprise **Next.js (App Router)** surveillance face-recognition web application for real-time laptop webcam verification and uploaded video clip investigation against an enrolled personnel database. Neural face detection, facial landmark checks, and descriptor matching run locally in the browser via `face-api.js`, backed by Next.js REST API routes and JSON file persistence.
+An enterprise **Next.js (App Router)** surveillance face-recognition web application for real-time laptop webcam verification and uploaded video clip investigation against an enrolled personnel database. Neural face detection, facial landmark checks, and descriptor matching run locally in the browser via `face-api.js`, backed by Next.js REST API routes and PostgreSQL persistence.
 
 ---
 
@@ -41,15 +76,17 @@ An enterprise **Next.js (App Router)** surveillance face-recognition web applica
 |  src/app/api/                                                         |
 |   - GET, POST  /api/gallery        -> Read / Upsert personnel         |
 |   - DELETE     /api/gallery/[id]   -> Remove enrolled person          |
-|   - POST       /api/reset-gallery  -> Clear database/gallery.json     |
+|   - POST       /api/reset-gallery  -> Clear personnel records in PostgreSQL     |
 |   - GET, POST  /api/sightings      -> Read / Store sighting records   |
 +-----------------------------------+-----------------------------------+
-                                    | fs (src/lib/db.js)
+                                    | PostgreSQL (src/lib/db.js)
                                     v
 +-----------------------------------------------------------------------+
-|                     Local File Storage (database/)                    |
-|   - database/gallery.json      (Enrolled profiles & metadata)         |
-|   - database/sightings.json    (Recorded sighting events)             |
+|                         PostgreSQL Database                            |
+|   - personnel                 (Enrolled profiles & descriptors)       |
+|   - officers                  (Officer accounts and password hashes)  |
+|   - recognition_settings      (Recognition thresholds)               |
+|   - sightings                 (Recorded sighting events)               |
 +-----------------------------------------------------------------------+
 ```
 
@@ -67,7 +104,7 @@ An enterprise **Next.js (App Router)** surveillance face-recognition web applica
 1. Open **Personnel** -> click **Enroll person**.
 2. Upload a frontal portrait image (`JPG`/`PNG`), enter Name, Badge ID, Department, Clearance Level, and avatar accent color.
 3. `NeuralFaceMatcher.ensurePersonDescriptor()` detects the face in the portrait (with padded/upscaled fallback if needed) and computes a 128-D face descriptor.
-4. `POST /api/gallery` saves the profile into `database/gallery.json`, and the target dropdowns across **Live Cameras** and **Investigation** update automatically.
+4. `POST /api/gallery` saves the profile into the PostgreSQL `personnel` table, and the target dropdowns across **Live Cameras** and **Investigation** update automatically.
 
 ### 3. Live Camera Verification Flow
 1. Open **Live Cameras** -> select a **Target** (optional) -> click **Start camera**.
@@ -126,12 +163,12 @@ npm install
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/gallery` | Returns enrolled personnel profiles from `database/gallery.json` |
+| `GET` | `/api/gallery` | Returns enrolled personnel profiles from PostgreSQL |
 | `POST` | `/api/gallery` | Upserts a newly enrolled profile or saves the full gallery array |
-| `DELETE` | `/api/gallery/[id]` | Deletes an enrolled person by ID from `database/gallery.json` |
-| `POST` | `/api/reset-gallery` | Clears `database/gallery.json` |
-| `GET` | `/api/sightings` | Returns stored sighting logs from `database/sightings.json` |
-| `POST` | `/api/sightings` | Appends a sighting entry (keeps latest 500 records) |
+| `DELETE` | `/api/gallery/[id]` | Deletes an enrolled person by ID from PostgreSQL |
+| `POST` | `/api/reset-gallery` | Clears PostgreSQL personnel records |
+| `GET` | `/api/sightings` | Returns stored sighting logs from PostgreSQL |
+| `POST` | `/api/sightings` | Stores a sighting entry (keeps latest 500 records) |
 
 ---
 
@@ -160,14 +197,14 @@ cctv-face-recognition-v1/
 │   │   ├── SettingsTab.jsx              # Recognition distance sliders & Officer access
 │   │   └── Sidebar.jsx                  # Primary sidebar navigation & Sign out
 │   └── lib/
-│       ├── db.js                        # Safe JSON read/write helpers for database/
+│       ├── db.js                        # PostgreSQL connection, schema and data access
 │       └── visionEngine.js              # NeuralFaceMatcher & CCTVVisionSearchApp engine
 ├── public/
 │   ├── models/                          # face-api.js neural model weights & manifests
 │   └── vendor/
 │       └── face-api.js                  # Browser face detection & 128-D vector library
 ├── database/
-│   └── gallery.json                     # Enrolled personnel database
+│   └── gallery.json                     # Legacy one-time personnel import seed
 ├── next.config.mjs                      # Next.js configuration
 ├── jsconfig.json                        # Path alias (@/* -> ./src/*)
 ├── package.json                         # Dependencies & npm scripts

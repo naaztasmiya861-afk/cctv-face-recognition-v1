@@ -1,17 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  images: {
-    unoptimized: true,
-  },
-  serverExternalPackages: ["node:sqlite"],
+  images: { unoptimized: true },
   outputFileTracingIncludes: {
     "/api/**": ["./database/gallery.json"],
-  },
-  webpack: (config, { isServer }) => {
-    if (isServer) {
-      config.externals = [...(config.externals || []), "node:sqlite"];
-    }
-    return config;
   },
 };
 

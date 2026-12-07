@@ -1,333 +1,159 @@
 import fs from "fs";
-import os from "os";
 import path from "path";
-import { createRequire } from "module";
-import { hashPassword } from "@/lib/auth";
+import pg from "pg";
+import { hashPassword } from "./auth.js";
 
-const require = createRequire(import.meta.url);
-const { DatabaseSync } = require("node:sqlite");
+const { Pool } = pg;
+const GALLERY_FILE = path.join(process.cwd(), "database", "gallery.json");
+let pool;
+let initPromise;
 
-const SEED_DIR = path.join(process.cwd(), "database");
-
-function resolveWritableDbDir() {
-  const isServerless = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
-  if (!isServerless) {
-    try {
-      if (!fs.existsSync(SEED_DIR)) {
-        fs.mkdirSync(SEED_DIR, { recursive: true });
-      }
-      fs.accessSync(SEED_DIR, fs.constants.W_OK);
-      return SEED_DIR;
-    } catch {}
-  }
-  return path.join(os.tmpdir(), "vision-search-db");
+function getPool() {
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured. Add it to .env.local and start PostgreSQL.");
+  if (!pool) pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
+  return pool;
 }
 
-const DB_DIR = resolveWritableDbDir();
-export const SQLITE_FILE = path.join(DB_DIR, "vision_search.db");
-export const GALLERY_FILE = path.join(SEED_DIR, "gallery.json");
-export const SIGHTINGS_FILE = path.join(DB_DIR, "sightings.json");
-
-let dbInstance = null;
-
-function ensureDbDir() {
-  if (!fs.existsSync(DB_DIR)) {
-    fs.mkdirSync(DB_DIR, { recursive: true });
-  }
-}
-
-export function readJSON(filePath, fallback = []) {
-  try {
-    if (fs.existsSync(filePath)) {
-      return JSON.parse(fs.readFileSync(filePath, "utf8"));
-    }
-  } catch (err) {
-    console.error(`Error reading ${filePath}:`, err.message);
-  }
-  return fallback;
-}
-
-export function getDb() {
-  if (dbInstance) return dbInstance;
-  ensureDbDir();
-
-  const db = new DatabaseSync(SQLITE_FILE);
-  try {
-    db.exec("PRAGMA journal_mode = WAL;");
-  } catch {}
-  db.exec(`
-    PRAGMA busy_timeout = 5000;
-
-    CREATE TABLE IF NOT EXISTS personnel (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      badge TEXT,
-      dept TEXT,
-      clearance TEXT,
-      color TEXT,
-      initials TEXT,
-      photo TEXT,
-      vector TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS officers (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
-      active INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS recognition_settings (
-      key TEXT PRIMARY KEY,
-      strict REAL NOT NULL,
-      video REAL NOT NULL,
-      live REAL NOT NULL,
-      margin REAL NOT NULL,
-      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-    );
-
-    CREATE TABLE IF NOT EXISTS sightings (
-      id TEXT PRIMARY KEY,
-      cam_id TEXT,
-      cam_name TEXT,
-      person_id TEXT,
-      name TEXT,
-      dept TEXT,
-      confidence REAL,
-      formatted_time TEXT,
-      is_authorized INTEGER,
-      created_at INTEGER NOT NULL
-    );
-  `);
-
-  // One-time import from legacy gallery.json if SQLite personnel table is empty
-  const personCount = db.prepare("SELECT COUNT(*) AS cnt FROM personnel").get().cnt;
-  if (personCount === 0) {
-    const legacyGallery = readJSON(GALLERY_FILE, []);
-    if (Array.isArray(legacyGallery) && legacyGallery.length > 0) {
-      const insertPerson = db.prepare(`
-        INSERT OR REPLACE INTO personnel (id, name, badge, dept, clearance, color, initials, photo, vector)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const p of legacyGallery) {
-        if (!p || !p.id) continue;
-        insertPerson.run(
-          p.id,
-          p.name || "Unknown",
-          p.badge || p.id,
-          p.dept || "",
-          p.clearance || "Level 1",
-          p.color || "#3b82f6",
-          p.initials || "",
-          p.photo || "",
-          JSON.stringify(p.vector || [])
-        );
-      }
-    }
-  }
-
-  // Seed default officers with salted scrypt password hashes if empty
-  const officerCount = db.prepare("SELECT COUNT(*) AS cnt FROM officers").get().cnt;
-  if (officerCount === 0) {
-    const defaultHash = hashPassword("Vision@2026");
-    const insertOfficer = db.prepare(`
-      INSERT INTO officers (id, name, password_hash, active)
-      VALUES (?, ?, ?, ?)
-    `);
-    insertOfficer.run("OFF-10482", "Officer Name", defaultHash, 1);
-    insertOfficer.run("OFF-20931", "Officer Name", defaultHash, 1);
-    insertOfficer.run("OFF-30777", "Officer Name", defaultHash, 0);
-  }
-
-  // Seed default recognition settings if absent
-  const recRow = db.prepare("SELECT key FROM recognition_settings WHERE key = 'default'").get();
-  if (!recRow) {
-    db.prepare(`
-      INSERT INTO recognition_settings (key, strict, video, live, margin)
-      VALUES ('default', 0.46, 0.52, 0.58, 0.06)
-    `).run();
-  }
-
-  dbInstance = db;
+export async function getDb() {
+  const db = getPool();
+  if (!initPromise) initPromise = initializeDatabase(db).catch((error) => { initPromise = null; throw error; });
+  await initPromise;
   return db;
 }
 
-export function listPersonnel() {
-  const db = getDb();
-  const rows = db.prepare("SELECT * FROM personnel ORDER BY rowid ASC").all();
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    badge: r.badge,
-    dept: r.dept,
-    clearance: r.clearance,
-    color: r.color,
-    initials: r.initials,
-    photo: r.photo,
-    vector: r.vector ? JSON.parse(r.vector) : [],
-  }));
-}
-
-export function upsertPersonnel(itemOrArray) {
-  const db = getDb();
-  const upsert = db.prepare(`
-    INSERT OR REPLACE INTO personnel (id, name, badge, dept, clearance, color, initials, photo, vector)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+async function initializeDatabase(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS personnel (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, badge TEXT, dept TEXT, clearance TEXT,
+      color TEXT, initials TEXT, photo TEXT, vector JSONB NOT NULL DEFAULT '[]'::jsonb,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS officers (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, password_hash TEXT NOT NULL,
+      active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS recognition_settings (
+      key TEXT PRIMARY KEY, strict REAL NOT NULL, video REAL NOT NULL, live REAL NOT NULL,
+      margin REAL NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS sightings (
+      id TEXT PRIMARY KEY, cam_id TEXT, cam_name TEXT, person_id TEXT, name TEXT, dept TEXT,
+      confidence REAL, formatted_time TEXT, is_authorized BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at BIGINT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS sightings_created_at_idx ON sightings (created_at DESC);
   `);
 
-  db.exec("BEGIN");
-  try {
-    if (Array.isArray(itemOrArray)) {
-      db.exec("DELETE FROM personnel");
-      for (const p of itemOrArray) {
-        if (!p || !p.id) continue;
-        upsert.run(
-          p.id,
-          p.name || "Unknown",
-          p.badge || p.id,
-          p.dept || "",
-          p.clearance || "Level 1",
-          p.color || "#3b82f6",
-          p.initials || "",
-          p.photo || "",
-          JSON.stringify(p.vector || [])
-        );
-      }
-    } else if (itemOrArray && itemOrArray.id) {
-      const p = itemOrArray;
-      upsert.run(
-        p.id,
-        p.name || "Unknown",
-        p.badge || p.id,
-        p.dept || "",
-        p.clearance || "Level 1",
-        p.color || "#3b82f6",
-        p.initials || "",
-        p.photo || "",
-        JSON.stringify(p.vector || [])
-      );
+  const people = await db.query("SELECT COUNT(*)::int AS count FROM personnel");
+  if (people.rows[0].count === 0 && process.env.SKIP_LEGACY_GALLERY_IMPORT !== "1" && fs.existsSync(GALLERY_FILE)) {
+    let gallery = [];
+    try { gallery = JSON.parse(fs.readFileSync(GALLERY_FILE, "utf8")); } catch (e) { console.error("gallery.json import skipped:", e.message); }
+    if (Array.isArray(gallery) && gallery.length) {
+      const client = await db.connect();
+      try {
+        await client.query("BEGIN");
+        for (const p of gallery) {
+          if (!p?.id) continue;
+          await client.query(`INSERT INTO personnel (id,name,badge,dept,clearance,color,initials,photo,vector)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT (id) DO NOTHING`,
+            [String(p.id), p.name || "Unknown", p.badge || p.id, p.dept || "", p.clearance || "Level 1",
+              p.color || "#3b82f6", p.initials || "", p.photo || "", JSON.stringify(Array.isArray(p.vector) ? p.vector : [])]);
+        }
+        await client.query("COMMIT");
+      } catch (e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
   }
-  return listPersonnel().length;
+
+  const officers = await db.query("SELECT COUNT(*)::int AS count FROM officers");
+  if (officers.rows[0].count === 0) {
+    const passwordHash = hashPassword("Vision@2026");
+    await db.query(`INSERT INTO officers (id,name,password_hash,active) VALUES
+      ('OFF-10482','Officer Name',$1,TRUE),('OFF-20931','Officer Name',$1,TRUE),('OFF-30777','Officer Name',$1,FALSE)`, [passwordHash]);
+  }
+  await db.query(`INSERT INTO recognition_settings (key,strict,video,live,margin)
+    VALUES ('default',0.46,0.52,0.58,0.06) ON CONFLICT (key) DO NOTHING`);
 }
 
-export function deletePersonnelById(personId) {
-  const db = getDb();
-  db.prepare("DELETE FROM personnel WHERE id = ?").run(personId);
-  return listPersonnel().length;
+export async function listPersonnel() {
+  const { rows } = await (await getDb()).query("SELECT * FROM personnel ORDER BY created_at,id");
+  return rows.map(r => ({ id:r.id,name:r.name,badge:r.badge,dept:r.dept,clearance:r.clearance,color:r.color,
+    initials:r.initials,photo:r.photo,vector:Array.isArray(r.vector)?r.vector:[] }));
 }
 
-export function clearPersonnel() {
-  const db = getDb();
-  db.exec("DELETE FROM personnel");
+export async function upsertPersonnel(input) {
+  const client = await (await getDb()).connect();
+  const sql = `INSERT INTO personnel (id,name,badge,dept,clearance,color,initials,photo,vector)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT (id) DO UPDATE SET
+    name=EXCLUDED.name,badge=EXCLUDED.badge,dept=EXCLUDED.dept,clearance=EXCLUDED.clearance,
+    color=EXCLUDED.color,initials=EXCLUDED.initials,photo=EXCLUDED.photo,vector=EXCLUDED.vector`;
+  try {
+    await client.query("BEGIN");
+    if (Array.isArray(input)) {
+      await client.query("DELETE FROM personnel");
+      for (const p of input) if (p?.id) await client.query(sql, [String(p.id),p.name||"Unknown",p.badge||p.id,
+        p.dept||"",p.clearance||"Level 1",p.color||"#3b82f6",p.initials||"",p.photo||"",
+        JSON.stringify(Array.isArray(p.vector)?p.vector:[])]);
+    } else if (input?.id) {
+      const p=input;
+      await client.query(sql,[String(p.id),p.name||"Unknown",p.badge||p.id,p.dept||"",p.clearance||"Level 1",
+        p.color||"#3b82f6",p.initials||"",p.photo||"",JSON.stringify(Array.isArray(p.vector)?p.vector:[])]);
+    }
+    await client.query("COMMIT");
+  } catch(e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
+  return (await listPersonnel()).length;
 }
-
-export function listOfficersPublic() {
-  const db = getDb();
-  const rows = db.prepare("SELECT id, name, active FROM officers ORDER BY rowid ASC").all();
-  return rows.map((r) => ({ id: r.id, name: r.name, active: Boolean(r.active) }));
+export async function deletePersonnelById(id) {
+  await (await getDb()).query("DELETE FROM personnel WHERE id=$1",[id]);
+  return (await listPersonnel()).length;
 }
-
-export function findOfficerWithHash(id) {
-  const db = getDb();
-  const row = db
-    .prepare("SELECT id, name, password_hash, active FROM officers WHERE UPPER(id) = UPPER(?)")
-    .get(String(id || "").trim());
-  if (!row) return null;
-  return {
-    id: row.id,
-    name: row.name,
-    password_hash: row.password_hash,
-    active: Boolean(row.active),
-  };
+export async function clearPersonnel() { await (await getDb()).query("DELETE FROM personnel"); }
+export async function listOfficersPublic() {
+  const {rows}=await (await getDb()).query("SELECT id,name,active FROM officers ORDER BY created_at,id");
+  return rows.map(r=>({id:r.id,name:r.name,active:r.active}));
 }
-
-export function getRecognitionSettings() {
-  const db = getDb();
-  const row = db.prepare("SELECT strict, video, live, margin FROM recognition_settings WHERE key = 'default'").get();
-  return row || { strict: 0.46, video: 0.52, live: 0.58, margin: 0.06 };
+export async function findOfficerWithHash(id) {
+  const {rows}=await (await getDb()).query("SELECT id,name,password_hash,active FROM officers WHERE UPPER(id)=UPPER($1) LIMIT 1",[String(id||"").trim()]);
+  const r=rows[0]; return r?{id:r.id,name:r.name,password_hash:r.password_hash,active:r.active}:null;
 }
-
-export function saveRecognitionSettings(cfg) {
-  const db = getDb();
-  db.prepare(`
-    INSERT OR REPLACE INTO recognition_settings (key, strict, video, live, margin, updated_at)
-    VALUES ('default', ?, ?, ?, ?, CURRENT_TIMESTAMP)
-  `).run(Number(cfg.strict), Number(cfg.video), Number(cfg.live), Number(cfg.margin));
+export async function countActiveOfficers() {
+  const {rows}=await (await getDb()).query("SELECT COUNT(*)::int AS count FROM officers WHERE active=TRUE"); return rows[0].count;
+}
+export async function upsertOfficer(id,name,passwordHash) {
+  await (await getDb()).query(`INSERT INTO officers (id,name,password_hash,active) VALUES ($1,$2,$3,TRUE)
+    ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name,password_hash=EXCLUDED.password_hash,active=TRUE`,[id,name,passwordHash]);
+}
+export async function setOfficerActive(id,active) { await (await getDb()).query("UPDATE officers SET active=$1 WHERE id=$2",[active,id]); }
+export async function getRecognitionSettings() {
+  const {rows}=await (await getDb()).query("SELECT strict,video,live,margin FROM recognition_settings WHERE key='default'");
+  return rows[0]||{strict:0.46,video:0.52,live:0.58,margin:0.06};
+}
+export async function saveRecognitionSettings(c) {
+  await (await getDb()).query(`INSERT INTO recognition_settings (key,strict,video,live,margin,updated_at)
+    VALUES ('default',$1,$2,$3,$4,NOW()) ON CONFLICT (key) DO UPDATE SET strict=EXCLUDED.strict,
+    video=EXCLUDED.video,live=EXCLUDED.live,margin=EXCLUDED.margin,updated_at=NOW()`,[+c.strict,+c.video,+c.live,+c.margin]);
   return getRecognitionSettings();
 }
-
-export function listSightings() {
-  const db = getDb();
-  const rows = db.prepare("SELECT * FROM sightings ORDER BY created_at DESC LIMIT 500").all();
-  return rows.map((r) => ({
-    id: r.id,
-    camId: r.cam_id,
-    camName: r.cam_name,
-    personId: r.person_id,
-    name: r.name,
-    dept: r.dept,
-    confidence: r.confidence,
-    formattedTime: r.formatted_time,
-    isAuthorized: Boolean(r.is_authorized),
-  }));
+export async function listSightings() {
+  const {rows}=await (await getDb()).query("SELECT * FROM sightings ORDER BY created_at DESC LIMIT 500");
+  return rows.map(r=>({id:r.id,camId:r.cam_id,camName:r.cam_name,personId:r.person_id,name:r.name,dept:r.dept,
+    confidence:r.confidence,formattedTime:r.formatted_time,isAuthorized:r.is_authorized}));
 }
-
-export function saveSightingOrArray(body) {
-  const db = getDb();
-  const insert = db.prepare(`
-    INSERT OR REPLACE INTO sightings (id, cam_id, cam_name, person_id, name, dept, confidence, formatted_time, is_authorized, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  db.exec("BEGIN");
+export async function saveSightingOrArray(input) {
+  const client=await (await getDb()).connect();
+  const sql=`INSERT INTO sightings (id,cam_id,cam_name,person_id,name,dept,confidence,formatted_time,is_authorized,created_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (id) DO UPDATE SET cam_id=EXCLUDED.cam_id,
+    cam_name=EXCLUDED.cam_name,person_id=EXCLUDED.person_id,name=EXCLUDED.name,dept=EXCLUDED.dept,
+    confidence=EXCLUDED.confidence,formatted_time=EXCLUDED.formatted_time,is_authorized=EXCLUDED.is_authorized,created_at=EXCLUDED.created_at`;
   try {
-    if (Array.isArray(body)) {
-      db.exec("DELETE FROM sightings");
-      let ts = Date.now();
-      for (const s of body.slice(0, 500)) {
-        if (!s || !s.id) continue;
-        insert.run(
-          s.id,
-          s.camId || "",
-          s.camName || "",
-          s.personId || "",
-          s.name || "",
-          s.dept || "",
-          Number(s.confidence || 0),
-          s.formattedTime || "",
-          s.isAuthorized ? 1 : 0,
-          ts--
-        );
-      }
-    } else if (body && body.id) {
-      insert.run(
-        body.id,
-        body.camId || "",
-        body.camName || "",
-        body.personId || "",
-        body.name || "",
-        body.dept || "",
-        Number(body.confidence || 0),
-        body.formattedTime || "",
-        body.isAuthorized ? 1 : 0,
-        Date.now()
-      );
-      db.exec(`
-        DELETE FROM sightings WHERE id NOT IN (
-          SELECT id FROM sightings ORDER BY created_at DESC LIMIT 500
-        )
-      `);
+    await client.query("BEGIN");
+    if(Array.isArray(input)) {
+      await client.query("DELETE FROM sightings"); let ts=Date.now();
+      for(const s of input.slice(0,500)) if(s?.id) await client.query(sql,[String(s.id),s.camId||"",s.camName||"",s.personId||"",s.name||"",s.dept||"",Number(s.confidence||0),s.formattedTime||"",Boolean(s.isAuthorized),ts--]);
+    } else if(input?.id) {
+      await client.query(sql,[String(input.id),input.camId||"",input.camName||"",input.personId||"",input.name||"",input.dept||"",Number(input.confidence||0),input.formattedTime||"",Boolean(input.isAuthorized),Date.now()]);
+      await client.query("DELETE FROM sightings WHERE id NOT IN (SELECT id FROM sightings ORDER BY created_at DESC LIMIT 500)");
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
-  return listSightings().length;
+    await client.query("COMMIT");
+  } catch(e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
+  return (await listSightings()).length;
 }

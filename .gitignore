@@ -5,3 +5,16 @@ out/
 .DS_Store
 database/*.db*
 database/.session_secret
+
+# Local secrets and AI service artifacts
+.env
+.env.local
+.env.*.local
+!.env.example
+ai-service/.env
+ai-service/.venv/
+ai-service/__pycache__/
+ai-service/**/__pycache__/
+ai-service/models/*
+!ai-service/models/.gitkeep
+.env.backup
