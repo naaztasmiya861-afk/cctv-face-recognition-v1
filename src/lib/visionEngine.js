@@ -395,10 +395,10 @@ class NeuralFaceEngine {
     this.alignCanvas.height = 112;
     this.alignCtx = this.alignCanvas.getContext("2d", { willReadFrequently: true });
     // Cosine distance = 1 - cosineSimilarity(u, v) on 512-D ArcFace unit embeddings
-    this.STRICT_THRESHOLD = 0.50;
-    this.MATCH_THRESHOLD = 0.62;
-    this.LIVE_CAMERA_THRESHOLD = 0.62;
-    this.MARGIN_THRESHOLD = 0.05;
+    this.STRICT_THRESHOLD = 0.46;
+    this.MATCH_THRESHOLD = 0.56;
+    this.LIVE_CAMERA_THRESHOLD = 0.60;
+    this.MARGIN_THRESHOLD = 0.06;
   }
 
   async ensureLoaded() {
@@ -669,7 +669,7 @@ class NeuralFaceEngine {
     const box = det.detection.box;
     if (box.width < minBoxSize || box.height < minBoxSize) return false;
     const aspect = box.width / box.height;
-    if (aspect < 0.50 || aspect > 1.45) return false;
+    if (aspect < 0.55 || aspect > 1.35) return false;
 
     // Validate 68-point facial anatomy: eyes separated horizontally, nose between eyes and mouth
     const leftEye = det.landmarks.getLeftEye();
@@ -688,10 +688,10 @@ class NeuralFaceEngine {
     const noseTipY = nose[Math.min(3, nose.length - 1)].y;
     const mouthY = avgY(mouth);
 
-    if (Math.abs(rightEyeX - leftEyeX) < box.width * 0.11) return false;
-    if (Math.abs(leftEyeY - rightEyeY) > box.height * 0.32) return false;
-    if (noseTipY < eyeY - box.height * 0.04 || noseTipY >= mouthY) return false;
-    return mouthY > eyeY + box.height * 0.08;
+    if (Math.abs(rightEyeX - leftEyeX) < box.width * 0.14) return false;
+    if (Math.abs(leftEyeY - rightEyeY) > box.height * 0.28) return false;
+    if (noseTipY <= eyeY || noseTipY >= mouthY) return false;
+    return mouthY > eyeY + box.height * 0.10;
   }
 
   /**
@@ -736,7 +736,7 @@ class NeuralFaceEngine {
 
       const mean = sumL / total;
       const stdDev = Math.sqrt(Math.max(0, sumL2 / total - mean * mean));
-      if (stdDev < 6.5 || (usablePixels / total) < 0.30) return false;
+      if (stdDev < 8.5 || (usablePixels / total) < 0.35) return false;
 
       const leftMean = leftCount > 0 ? leftSum / leftCount : mean;
       const rightMean = rightCount > 0 ? rightSum / rightCount : mean;
@@ -932,7 +932,7 @@ class NeuralFaceEngine {
       this.tileCursor = (this.tileCursor + tilesToRun.length) % allTiles.length;
 
       const tileDetOpts = new window.faceapi.SsdMobilenetv1Options({
-        minConfidence: Math.max(0.26, minConfidence),
+        minConfidence: Math.max(0.50, minConfidence),
         maxResults: 15
       });
 
@@ -2571,9 +2571,9 @@ class CCTVVisionSearchApp {
           const scanOpts = this.isLiveCamera
             ? { minConfidence: 0.28, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
             : {
-                minConfidence: 0.28,
-                minBoxSize: 16,
-                minVideoBoxPx: 16,
+                minConfidence: 0.48,
+                minBoxSize: 20,
+                minVideoBoxPx: 20,
                 enhanceContrast: false,
                 validateTexture: true,
                 tiledScan: true,
@@ -3526,7 +3526,7 @@ class CCTVVisionSearchApp {
         const boxPxH = det.normBox.height * (this.videoElem.videoHeight || 480);
         const detScore = det.score !== undefined ? det.score : 1.0;
 
-        if (boxPxH >= 16 && detScore >= 0.25) {
+        if (boxPxH >= 20 && detScore >= 0.46) {
           const sameStream = this.pendingClipHit &&
             this.pendingClipHit.targetKey === this.selectedMatchTarget &&
             this.pendingClipHit.personId === displayPerson.id &&
@@ -3549,8 +3549,7 @@ class CCTVVisionSearchApp {
           const samples = this.pendingClipHit.samples;
           const span = samples.length >= 2 ? Math.abs(samples[samples.length - 1].t - samples[0].t) : 0;
           const avgDist = samples.reduce((s, x) => s + x.dist, 0) / samples.length;
-          const strongSingleHit = rawDist <= this.neuralEngine.STRICT_THRESHOLD;
-          const confirmedIndependent = strongSingleHit || (samples.length >= 2 && span >= 0.25 && avgDist <= modeOpts.matchThreshold);
+          const confirmedIndependent = samples.length >= 2 && span >= 0.25 && avgDist <= modeOpts.matchThreshold;
 
           if (confirmedIndependent) {
             const avgSimPct = this.neuralEngine.computeSimilarityPercent(avgDist);
@@ -3836,7 +3835,7 @@ class CCTVVisionSearchApp {
         sourceWord: "VIDEO",
         emptyPrompt: "NO TARGET FACE DETECTED",
         matchThreshold: this.neuralEngine.MATCH_THRESHOLD,
-        minMatchScore: 0.25
+        minMatchScore: 0.46
       });
       return;
     }
