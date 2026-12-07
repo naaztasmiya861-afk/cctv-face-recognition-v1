@@ -395,8 +395,8 @@ class NeuralFaceEngine {
     this.alignCanvas.height = 112;
     this.alignCtx = this.alignCanvas.getContext("2d", { willReadFrequently: true });
     // Cosine distance = 1 - cosineSimilarity(u, v) on 512-D ArcFace unit embeddings
-    this.STRICT_THRESHOLD = 0.48;
-    this.MATCH_THRESHOLD = 0.60;
+    this.STRICT_THRESHOLD = 0.50;
+    this.MATCH_THRESHOLD = 0.62;
     this.LIVE_CAMERA_THRESHOLD = 0.62;
     this.MARGIN_THRESHOLD = 0.05;
   }
@@ -669,7 +669,7 @@ class NeuralFaceEngine {
     const box = det.detection.box;
     if (box.width < minBoxSize || box.height < minBoxSize) return false;
     const aspect = box.width / box.height;
-    if (aspect < 0.55 || aspect > 1.38) return false;
+    if (aspect < 0.50 || aspect > 1.45) return false;
 
     // Validate 68-point facial anatomy: eyes separated horizontally, nose between eyes and mouth
     const leftEye = det.landmarks.getLeftEye();
@@ -857,7 +857,7 @@ class NeuralFaceEngine {
     this.frameCtx.drawImage(videoElem, 0, 0, fw, fh);
     this.frameCtx.filter = "none";
 
-    const scale = Math.min(1, 800 / fw);
+    const scale = Math.min(1, 960 / fw);
     const cw = Math.round(fw * scale);
     const ch = Math.round(fh * scale);
     if (this.captureCanvas.width !== cw || this.captureCanvas.height !== ch) {
@@ -866,7 +866,7 @@ class NeuralFaceEngine {
     }
     this.captureCtx.drawImage(this.frameCanvas, 0, 0, fw, fh, 0, 0, cw, ch);
 
-    const detOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 8 });
+    const detOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 15 });
     const fullDets = await window.faceapi
       .detectAllFaces(this.captureCanvas, detOpts)
       .withFaceLandmarks();
@@ -907,7 +907,7 @@ class NeuralFaceEngine {
     // Zoomed 3x2 tiles on frozen frameCanvas for small/distant street faces
     if (options.tiledScan && fw >= 480 && fh >= 270) {
       const srcTileW = Math.round(fw * 0.38);
-      const srcTileH = Math.round(fh * 0.54);
+      const srcTileH = Math.round(fh * 0.58);
       const tileScale = Math.min(1, 640 / srcTileW);
       const tw = Math.round(srcTileW * tileScale);
       const th = Math.round(srcTileH * tileScale);
@@ -932,8 +932,8 @@ class NeuralFaceEngine {
       this.tileCursor = (this.tileCursor + tilesToRun.length) % allTiles.length;
 
       const tileDetOpts = new window.faceapi.SsdMobilenetv1Options({
-        minConfidence: Math.max(0.28, minConfidence),
-        maxResults: 8
+        minConfidence: Math.max(0.26, minConfidence),
+        maxResults: 15
       });
 
       for (const { ox, oy } of tilesToRun) {
@@ -2571,14 +2571,14 @@ class CCTVVisionSearchApp {
           const scanOpts = this.isLiveCamera
             ? { minConfidence: 0.28, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
             : {
-                minConfidence: 0.32,
-                minBoxSize: 18,
-                minVideoBoxPx: 18,
+                minConfidence: 0.28,
+                minBoxSize: 16,
+                minVideoBoxPx: 16,
                 enhanceContrast: false,
                 validateTexture: true,
                 tiledScan: true,
                 forceTiled: !this.isPlaying,
-                maxEmbeds: 5
+                maxEmbeds: 10
               };
           const dets = await this.neuralEngine.detectFacesFromVideo(this.videoElem, scanOpts);
 
@@ -3526,7 +3526,7 @@ class CCTVVisionSearchApp {
         const boxPxH = det.normBox.height * (this.videoElem.videoHeight || 480);
         const detScore = det.score !== undefined ? det.score : 1.0;
 
-        if (boxPxH >= 18 && detScore >= 0.28) {
+        if (boxPxH >= 16 && detScore >= 0.25) {
           const sameStream = this.pendingClipHit &&
             this.pendingClipHit.targetKey === this.selectedMatchTarget &&
             this.pendingClipHit.personId === displayPerson.id &&
@@ -3574,7 +3574,12 @@ class CCTVVisionSearchApp {
         }
       }
 
-      if (!primaryMatch || (isFound && !primaryMatch.isAuthorized) || (livenessPending && !primaryMatch.isAuthorized && !primaryMatch.livenessPending)) {
+      if (
+        !primaryMatch ||
+        (isFound && !primaryMatch.isAuthorized) ||
+        (livenessPending && !primaryMatch.isAuthorized && !primaryMatch.livenessPending) ||
+        (!primaryMatch.isAuthorized && !isFound && simPct > (primaryMatch.similarityPct || 0))
+      ) {
         primaryMatch = {
           isAuthorized: isFound,
           livenessPending,
@@ -3831,7 +3836,7 @@ class CCTVVisionSearchApp {
         sourceWord: "VIDEO",
         emptyPrompt: "NO TARGET FACE DETECTED",
         matchThreshold: this.neuralEngine.MATCH_THRESHOLD,
-        minMatchScore: 0.28
+        minMatchScore: 0.25
       });
       return;
     }
