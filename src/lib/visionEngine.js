@@ -383,19 +383,22 @@ class NeuralFaceEngine {
     this.pendingKeys = new Set();
     this.captureCanvas = document.createElement("canvas");
     this.captureCtx = this.captureCanvas.getContext("2d", { willReadFrequently: true });
+    this.frameCanvas = document.createElement("canvas");
+    this.frameCtx = this.frameCanvas.getContext("2d", { willReadFrequently: true });
     this.padCanvas = document.createElement("canvas");
     this.padCtx = this.padCanvas.getContext("2d", { willReadFrequently: true });
     this.tileCanvas = document.createElement("canvas");
     this.tileCtx = this.tileCanvas.getContext("2d", { willReadFrequently: true });
+    this.tileCursor = 0;
     this.alignCanvas = document.createElement("canvas");
     this.alignCanvas.width = 112;
     this.alignCanvas.height = 112;
     this.alignCtx = this.alignCanvas.getContext("2d", { willReadFrequently: true });
     // Cosine distance = 1 - cosineSimilarity(u, v) on 512-D ArcFace unit embeddings
-    this.STRICT_THRESHOLD = 0.46;
-    this.MATCH_THRESHOLD = 0.52;
-    this.LIVE_CAMERA_THRESHOLD = 0.58;
-    this.MARGIN_THRESHOLD = 0.06;
+    this.STRICT_THRESHOLD = 0.48;
+    this.MATCH_THRESHOLD = 0.60;
+    this.LIVE_CAMERA_THRESHOLD = 0.62;
+    this.MARGIN_THRESHOLD = 0.05;
   }
 
   async ensureLoaded() {
@@ -559,10 +562,8 @@ class NeuralFaceEngine {
     return next;
   }
 
-  async extractArcFaceFromLandmarks(sourceEl, landmarks) {
-    if (!this.arcfaceSession || !sourceEl || !landmarks) return null;
-    const srcPts = this.getFivePointLandmarks(landmarks);
-    if (!srcPts) return null;
+  async extractArcFaceFromPoints(sourceEl, srcPts) {
+    if (!this.arcfaceSession || !sourceEl || !srcPts || srcPts.length < 5) return null;
 
     const { a, b, tx, ty } = this.computeSimilarityTransform(srcPts, ARCFACE_REF_PTS);
     this.alignCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -594,6 +595,13 @@ class NeuralFaceEngine {
     const unitVec = new Float32Array(512);
     for (let i = 0; i < 512; i++) unitVec[i] = rawVec[i] / norm;
     return unitVec;
+  }
+
+  async extractArcFaceFromLandmarks(sourceEl, landmarks) {
+    if (!landmarks) return null;
+    const srcPts = this.getFivePointLandmarks(landmarks);
+    if (!srcPts) return null;
+    return this.extractArcFaceFromPoints(sourceEl, srcPts);
   }
 
   async ensurePersonDescriptor(person) {
@@ -680,10 +688,10 @@ class NeuralFaceEngine {
     const noseTipY = nose[Math.min(3, nose.length - 1)].y;
     const mouthY = avgY(mouth);
 
-    if (Math.abs(rightEyeX - leftEyeX) < box.width * 0.18) return false;
-    if (Math.abs(leftEyeY - rightEyeY) > box.height * 0.25) return false;
-    if (noseTipY <= eyeY || noseTipY >= mouthY) return false;
-    return mouthY > eyeY + box.height * 0.14;
+    if (Math.abs(rightEyeX - leftEyeX) < box.width * 0.11) return false;
+    if (Math.abs(leftEyeY - rightEyeY) > box.height * 0.32) return false;
+    if (noseTipY < eyeY - box.height * 0.04 || noseTipY >= mouthY) return false;
+    return mouthY > eyeY + box.height * 0.08;
   }
 
   /**
@@ -728,7 +736,7 @@ class NeuralFaceEngine {
 
       const mean = sumL / total;
       const stdDev = Math.sqrt(Math.max(0, sumL2 / total - mean * mean));
-      if (stdDev < 9 || (usablePixels / total) < 0.35) return false;
+      if (stdDev < 6.5 || (usablePixels / total) < 0.30) return false;
 
       const leftMean = leftCount > 0 ? leftSum / leftCount : mean;
       const rightMean = rightCount > 0 ? rightSum / rightCount : mean;
@@ -835,18 +843,28 @@ class NeuralFaceEngine {
     if (!vw || !vh) return [];
 
     const minConfidence = options.minConfidence || 0.30;
-    const minBoxSize = options.minBoxSize || 20;
+    const minBoxSize = options.minBoxSize || 16;
 
-    const scale = Math.min(1, 800 / vw);
-    const cw = Math.round(vw * scale);
-    const ch = Math.round(vh * scale);
+    // Freeze one crisp frame snapshot so async yields & zoomed tile crops stay aligned
+    const frameScale = Math.min(1, 1280 / vw);
+    const fw = Math.round(vw * frameScale);
+    const fh = Math.round(vh * frameScale);
+    if (this.frameCanvas.width !== fw || this.frameCanvas.height !== fh) {
+      this.frameCanvas.width = fw;
+      this.frameCanvas.height = fh;
+    }
+    this.frameCtx.filter = options.enhanceContrast ? "contrast(1.16) saturate(1.05)" : "none";
+    this.frameCtx.drawImage(videoElem, 0, 0, fw, fh);
+    this.frameCtx.filter = "none";
+
+    const scale = Math.min(1, 800 / fw);
+    const cw = Math.round(fw * scale);
+    const ch = Math.round(fh * scale);
     if (this.captureCanvas.width !== cw || this.captureCanvas.height !== ch) {
       this.captureCanvas.width = cw;
       this.captureCanvas.height = ch;
     }
-    this.captureCtx.filter = options.enhanceContrast ? "contrast(1.16) saturate(1.05)" : "none";
-    this.captureCtx.drawImage(videoElem, 0, 0, cw, ch);
-    this.captureCtx.filter = "none";
+    this.captureCtx.drawImage(this.frameCanvas, 0, 0, fw, fh, 0, 0, cw, ch);
 
     const detOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 8 });
     const fullDets = await window.faceapi
@@ -855,9 +873,10 @@ class NeuralFaceEngine {
     await this.yieldToUI();
 
     const candidates = [];
-    const pushCandidates = (dets, srcCanvas, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, scaleX, scaleY, refW, refH) => {
+    const pushCandidates = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, scaleX, scaleY, refW, refH) => {
       dets.forEach(d => {
-        if (!this.isPlausibleFace(d, minBoxSize)) return;
+        const canvasMinBox = Math.max(10, Math.round(minBoxSize * scaleX));
+        if (!this.isPlausibleFace(d, canvasMinBox)) return;
         if (options.validateTexture && !this.hasValidFaceStructureAndTexture(srcCtx, srcW, srcH, d.detection.box)) return;
         const normBox = {
           x: Math.max(0, (srcOffsetX + d.detection.box.x / scaleX) / refW),
@@ -865,25 +884,30 @@ class NeuralFaceEngine {
           width: Math.min(1, (d.detection.box.width / scaleX) / refW),
           height: Math.min(1, (d.detection.box.height / scaleY) / refH)
         };
-        if (options.minVideoBoxPx && normBox.height * refH < options.minVideoBoxPx) return;
+        if (options.minVideoBoxPx && normBox.height * vh < options.minVideoBoxPx) return;
+        const rawFivePts = this.getFivePointLandmarks(d.landmarks);
+        if (!rawFivePts) return;
+        const frameFivePts = rawFivePts.map(([px, py]) => [
+          srcOffsetX + px / scaleX,
+          srcOffsetY + py / scaleY
+        ]);
         const liveness = this.computeLivenessTelemetry(d);
         candidates.push({
           normBox,
           score: d.detection.score || 0,
-          landmarks: d.landmarks,
-          srcCanvas,
+          frameFivePts,
           ear: liveness.ear,
           yaw: liveness.yaw
         });
       });
     };
 
-    pushCandidates(fullDets, this.captureCanvas, this.captureCtx, cw, ch, 0, 0, scale, scale, vw, vh);
+    pushCandidates(fullDets, this.captureCtx, cw, ch, 0, 0, scale, scale, fw, fh);
 
-    // Zoomed 3x2 native-resolution tiles for distant CCTV faces (fallback when full-frame sees none or periodic sweep)
-    if (options.tiledScan && vw >= 640 && vh >= 360 && (candidates.length === 0 || options.forceTiled)) {
-      const srcTileW = Math.round(vw * 0.38);
-      const srcTileH = Math.round(vh * 0.54);
+    // Zoomed 3x2 tiles on frozen frameCanvas for small/distant street faces
+    if (options.tiledScan && fw >= 480 && fh >= 270) {
+      const srcTileW = Math.round(fw * 0.38);
+      const srcTileH = Math.round(fh * 0.54);
       const tileScale = Math.min(1, 640 / srcTileW);
       const tw = Math.round(srcTileW * tileScale);
       const th = Math.round(srcTileH * tileScale);
@@ -892,19 +916,33 @@ class NeuralFaceEngine {
         this.tileCanvas.height = th;
       }
 
-      const xStarts = [0, Math.round((vw - srcTileW) / 2), vw - srcTileW];
-      const yStarts = [0, vh - srcTileH];
-      const tileDetOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence: Math.max(minConfidence, 0.66), maxResults: 8 });
-
+      const xStarts = [0, Math.round((fw - srcTileW) / 2), fw - srcTileW];
+      const yStarts = [0, fh - srcTileH];
+      const allTiles = [];
       for (const oy of yStarts) {
         for (const ox of xStarts) {
-          this.tileCtx.drawImage(videoElem, ox, oy, srcTileW, srcTileH, 0, 0, tw, th);
-          const tileDets = await window.faceapi
-            .detectAllFaces(this.tileCanvas, tileDetOpts)
-            .withFaceLandmarks();
-          pushCandidates(tileDets, null, this.tileCtx, tw, th, ox, oy, tileScale, tileScale, vw, vh);
-          await this.yieldToUI();
+          allTiles.push({ ox, oy });
         }
+      }
+
+      // Scan all 6 tiles if full-frame found nothing (or paused scrub), otherwise scan 2 rotating tiles per cycle
+      const tilesToRun = (candidates.length === 0 || options.forceTiled)
+        ? allTiles
+        : [allTiles[this.tileCursor % allTiles.length], allTiles[(this.tileCursor + 1) % allTiles.length]];
+      this.tileCursor = (this.tileCursor + tilesToRun.length) % allTiles.length;
+
+      const tileDetOpts = new window.faceapi.SsdMobilenetv1Options({
+        minConfidence: Math.max(0.28, minConfidence),
+        maxResults: 8
+      });
+
+      for (const { ox, oy } of tilesToRun) {
+        this.tileCtx.drawImage(this.frameCanvas, ox, oy, srcTileW, srcTileH, 0, 0, tw, th);
+        const tileDets = await window.faceapi
+          .detectAllFaces(this.tileCanvas, tileDetOpts)
+          .withFaceLandmarks();
+        pushCandidates(tileDets, this.tileCtx, tw, th, ox, oy, tileScale, tileScale, fw, fh);
+        await this.yieldToUI();
       }
     }
 
@@ -916,29 +954,7 @@ class NeuralFaceEngine {
       const duplicate = merged.some(m => this.computeBoxIoU(m.normBox, item.normBox) >= 0.35);
       if (duplicate) continue;
 
-      let alignSource = item.srcCanvas;
-      let alignLandmarks = item.landmarks;
-      if (!alignSource) {
-        // Crop enlarged face region directly from videoElem for sharp ArcFace alignment
-        const padX = Math.max(0, (item.normBox.x - item.normBox.width * 0.35) * vw);
-        const padY = Math.max(0, (item.normBox.y - item.normBox.height * 0.35) * vh);
-        const padW = Math.min(vw - padX, item.normBox.width * 1.7 * vw);
-        const padH = Math.min(vh - padY, item.normBox.height * 1.7 * vh);
-        const cwTile = Math.max(120, Math.round(padW));
-        const chTile = Math.max(120, Math.round(padH));
-        this.tileCanvas.width = cwTile;
-        this.tileCanvas.height = chTile;
-        this.tileCtx.drawImage(videoElem, padX, padY, padW, padH, 0, 0, cwTile, chTile);
-        const reDet = await window.faceapi
-          .detectSingleFace(this.tileCanvas, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
-          .withFaceLandmarks();
-        await this.yieldToUI();
-        if (!reDet || !reDet.landmarks) continue;
-        alignSource = this.tileCanvas;
-        alignLandmarks = reDet.landmarks;
-      }
-
-      const descriptor = await this.extractArcFaceFromLandmarks(alignSource, alignLandmarks);
+      const descriptor = await this.extractArcFaceFromPoints(this.frameCanvas, item.frameFivePts);
       await this.yieldToUI();
       if (!descriptor) continue;
       merged.push({
@@ -2553,15 +2569,15 @@ class CCTVVisionSearchApp {
         try {
           const nextSeq = (this.videoScanSeq || 0) + 1;
           const scanOpts = this.isLiveCamera
-            ? { minConfidence: 0.28, minBoxSize: 20, enhanceContrast: true, validateTexture: true, tiledScan: false }
+            ? { minConfidence: 0.28, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
             : {
-                minConfidence: 0.60,
-                minBoxSize: 26,
-                minVideoBoxPx: 26,
+                minConfidence: 0.32,
+                minBoxSize: 18,
+                minVideoBoxPx: 18,
                 enhanceContrast: false,
                 validateTexture: true,
                 tiledScan: true,
-                forceTiled: !this.isPlaying || (nextSeq % 8 === 0),
+                forceTiled: !this.isPlaying,
                 maxEmbeds: 5
               };
           const dets = await this.neuralEngine.detectFacesFromVideo(this.videoElem, scanOpts);
@@ -3510,7 +3526,7 @@ class CCTVVisionSearchApp {
         const boxPxH = det.normBox.height * (this.videoElem.videoHeight || 480);
         const detScore = det.score !== undefined ? det.score : 1.0;
 
-        if (boxPxH >= 26 && detScore >= 0.65) {
+        if (boxPxH >= 18 && detScore >= 0.28) {
           const sameStream = this.pendingClipHit &&
             this.pendingClipHit.targetKey === this.selectedMatchTarget &&
             this.pendingClipHit.personId === displayPerson.id &&
@@ -3525,19 +3541,16 @@ class CCTVVisionSearchApp {
             };
           } else {
             const lastSample = this.pendingClipHit.samples[this.pendingClipHit.samples.length - 1];
-            // Enforce temporal independence (>= 0.45s apart) rather than 3 adjacent 0.1s frames
-            if (Math.abs(vidTime - lastSample.t) >= 0.45) {
+            if (Math.abs(vidTime - lastSample.t) >= 0.25) {
               this.pendingClipHit.samples.push({ t: vidTime, dist: rawDist });
             }
           }
 
           const samples = this.pendingClipHit.samples;
-          const clipDuration = this.videoElem && Number.isFinite(this.videoElem.duration) ? this.videoElem.duration : 0;
-          const requiredSamples = (clipDuration > 0 && clipDuration < 2.2) ? 2 : 3;
-          const requiredSpan = requiredSamples === 2 ? 0.45 : 0.90;
           const span = samples.length >= 2 ? Math.abs(samples[samples.length - 1].t - samples[0].t) : 0;
           const avgDist = samples.reduce((s, x) => s + x.dist, 0) / samples.length;
-          const confirmedIndependent = samples.length >= requiredSamples && span >= requiredSpan && avgDist <= modeOpts.matchThreshold;
+          const strongSingleHit = rawDist <= this.neuralEngine.STRICT_THRESHOLD;
+          const confirmedIndependent = strongSingleHit || (samples.length >= 2 && span >= 0.25 && avgDist <= modeOpts.matchThreshold);
 
           if (confirmedIndependent) {
             const avgSimPct = this.neuralEngine.computeSimilarityPercent(avgDist);
@@ -3551,18 +3564,13 @@ class CCTVVisionSearchApp {
                 person: displayPerson,
                 distance: avgDist,
                 similarityPct: avgSimPct,
-                distanceText: `Dist: ${avgDistVal} (${samples.length} Spaced Windows @ ${vidTime.toFixed(1)}s | DB ${cachedCount}/${this.gallery.length})`,
+                distanceText: `Dist: ${avgDistVal} (${samples.length} Window${samples.length > 1 ? "s" : ""} @ ${vidTime.toFixed(1)}s | DB ${cachedCount}/${this.gallery.length})`,
                 timestamp: vidTime,
                 snapshotCanvas: this.captureVideoFaceSnapshot(det.normBox)
               };
               this.renderCommandDashboard();
             }
-          } else if (!(this.confirmedClipMatch && this.confirmedClipMatch.targetKey === this.selectedMatchTarget)) {
-            // Require spaced temporal confirmations across distinct time windows
-            isFound = false;
           }
-        } else {
-          isFound = false;
         }
       }
 
@@ -3823,7 +3831,7 @@ class CCTVVisionSearchApp {
         sourceWord: "VIDEO",
         emptyPrompt: "NO TARGET FACE DETECTED",
         matchThreshold: this.neuralEngine.MATCH_THRESHOLD,
-        minMatchScore: 0.65
+        minMatchScore: 0.28
       });
       return;
     }
