@@ -207,13 +207,13 @@ export default function EvaluationTab() {
     }
 
     setIsRunning(true);
-    setProgressText("Connecting to ArcFace 512-D (InsightFace buffalo_l) backend...");
+    setProgressText("Loading InsightFace ArcFace 512-D (w600k_mbf.onnx) & landmark detector...");
 
     try {
       const engine = app.neuralEngine;
-      const loaded = await engine.ensureLoaded(true);
+      const loaded = await engine.ensureLoaded();
       if (!loaded) {
-        setProgressText(engine.lastError || "ArcFace AI service is offline or disabled (ENABLE_FACE_MODEL=1 required).");
+        setProgressText(engine.lastError || "Failed to load ArcFace ONNX model or landmark detector.");
         setIsRunning(false);
         return;
       }
