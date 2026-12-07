@@ -824,6 +824,10 @@ class NeuralFaceEngine {
     return union > 0 ? inter / union : 0;
   }
 
+  yieldToUI() {
+    return new Promise(resolve => setTimeout(resolve, 0));
+  }
+
   async detectFacesFromVideo(videoElem, options = {}) {
     if (!this.isReady || !videoElem || videoElem.readyState < 2) return [];
     const vw = videoElem.videoWidth;
@@ -833,7 +837,7 @@ class NeuralFaceEngine {
     const minConfidence = options.minConfidence || 0.30;
     const minBoxSize = options.minBoxSize || 20;
 
-    const scale = Math.min(1, 1024 / vw);
+    const scale = Math.min(1, 800 / vw);
     const cw = Math.round(vw * scale);
     const ch = Math.round(vh * scale);
     if (this.captureCanvas.width !== cw || this.captureCanvas.height !== ch) {
@@ -848,6 +852,7 @@ class NeuralFaceEngine {
     const fullDets = await window.faceapi
       .detectAllFaces(this.captureCanvas, detOpts)
       .withFaceLandmarks();
+    await this.yieldToUI();
 
     const candidates = [];
     const pushCandidates = (dets, srcCanvas, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, scaleX, scaleY, refW, refH) => {
@@ -875,11 +880,11 @@ class NeuralFaceEngine {
 
     pushCandidates(fullDets, this.captureCanvas, this.captureCtx, cw, ch, 0, 0, scale, scale, vw, vh);
 
-    // Zoomed 3x2 native-resolution overlapping tiles for distant CCTV faces
-    if (options.tiledScan && vw >= 640 && vh >= 360) {
+    // Zoomed 3x2 native-resolution tiles for distant CCTV faces (fallback when full-frame sees none or periodic sweep)
+    if (options.tiledScan && vw >= 640 && vh >= 360 && (candidates.length === 0 || options.forceTiled)) {
       const srcTileW = Math.round(vw * 0.38);
       const srcTileH = Math.round(vh * 0.54);
-      const tileScale = Math.min(1, 800 / srcTileW);
+      const tileScale = Math.min(1, 640 / srcTileW);
       const tw = Math.round(srcTileW * tileScale);
       const th = Math.round(srcTileH * tileScale);
       if (this.tileCanvas.width !== tw || this.tileCanvas.height !== th) {
@@ -897,29 +902,23 @@ class NeuralFaceEngine {
           const tileDets = await window.faceapi
             .detectAllFaces(this.tileCanvas, tileDetOpts)
             .withFaceLandmarks();
-          // Copy landmarks onto aligned extraction only if selected after dedup; for tiled faces draw from tile or videoElem
           pushCandidates(tileDets, null, this.tileCtx, tw, th, ox, oy, tileScale, tileScale, vw, vh);
+          await this.yieldToUI();
         }
       }
     }
 
     candidates.sort((a, b) => b.score - a.score);
+    const maxEmbeds = options.maxEmbeds || 6;
     const merged = [];
     for (const item of candidates) {
+      if (merged.length >= maxEmbeds) break;
       const duplicate = merged.some(m => this.computeBoxIoU(m.normBox, item.normBox) >= 0.35);
       if (duplicate) continue;
 
       let alignSource = item.srcCanvas;
       let alignLandmarks = item.landmarks;
       if (!alignSource) {
-        // Re-align directly using normalized box -> full-frame coordinates on videoElem
-        alignSource = videoElem;
-        const ptsOffsetX = item.normBox.x * vw;
-        const ptsOffsetY = item.normBox.y * vh;
-        const box = item.landmarks ? null : null;
-        void box;
-        void ptsOffsetX;
-        void ptsOffsetY;
         // Crop enlarged face region directly from videoElem for sharp ArcFace alignment
         const padX = Math.max(0, (item.normBox.x - item.normBox.width * 0.35) * vw);
         const padY = Math.max(0, (item.normBox.y - item.normBox.height * 0.35) * vh);
@@ -933,12 +932,14 @@ class NeuralFaceEngine {
         const reDet = await window.faceapi
           .detectSingleFace(this.tileCanvas, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.25 }))
           .withFaceLandmarks();
+        await this.yieldToUI();
         if (!reDet || !reDet.landmarks) continue;
         alignSource = this.tileCanvas;
         alignLandmarks = reDet.landmarks;
       }
 
       const descriptor = await this.extractArcFaceFromLandmarks(alignSource, alignLandmarks);
+      await this.yieldToUI();
       if (!descriptor) continue;
       merged.push({
         normBox: item.normBox,
@@ -1967,7 +1968,9 @@ class CCTVVisionSearchApp {
 
     directClipInput.addEventListener("change", (e) => {
       if (e.target.files && e.target.files[0]) {
-        this.loadCustomVideoClip(e.target.files[0]);
+        const file = e.target.files[0];
+        e.target.value = "";
+        this.loadCustomVideoClip(file);
       }
     });
 
@@ -2079,7 +2082,17 @@ class CCTVVisionSearchApp {
   // --- 6. Custom Video Clip Loader & Real-Time Identity Check ---
   async loadCustomVideoClip(file) {
     this.stopLiveCamera(false);
+    if (this.cameraScanTimer) {
+      clearTimeout(this.cameraScanTimer);
+      this.cameraScanTimer = null;
+    }
+    this.cameraScanBusy = false;
+    if (this.customVideoObjectUrl) {
+      URL.revokeObjectURL(this.customVideoObjectUrl);
+      this.customVideoObjectUrl = null;
+    }
     const url = URL.createObjectURL(file);
+    this.customVideoObjectUrl = url;
     this.videoElem.srcObject = null;
     this.videoElem.src = url;
     this.isCustomVideo = true;
@@ -2087,6 +2100,7 @@ class CCTVVisionSearchApp {
     this.customVideoDetections = [];
     this.lastCustomVideoDetectionTime = 0;
     this.lastScannedCustomTime = -1;
+    this.videoScanSeq = 0;
     this.confirmedClipMatch = null;
     this.pendingClipHit = null;
     this.videoElem.load();
@@ -2133,7 +2147,14 @@ class CCTVVisionSearchApp {
     }
 
     await this.neuralEngine.ensureLoaded();
-    await this.neuralEngine.prewarmGallery(this.gallery);
+    if (hasTarget) {
+      const targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
+      if (targetPerson) {
+        await this.neuralEngine.ensurePersonDescriptor(targetPerson);
+      }
+    }
+    // Prewarm remaining gallery profiles in the background so playback starts immediately
+    this.neuralEngine.prewarmGallery(this.gallery).catch(() => {});
     if (this.isCustomVideo && this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
       this.startVideoScanLoop();
     }
@@ -2520,15 +2541,29 @@ class CCTVVisionSearchApp {
       const isVideoReady = this.neuralEngine.isReady && this.videoElem.readyState >= 2;
       const curVidTime = this.videoElem.currentTime || 0;
       const hasChosenTarget = !!(this.selectedMatchTarget && this.selectedMatchTarget !== "auto");
-      const customFrameChanged = this.isCustomVideo && (this.isPlaying || Math.abs(curVidTime - this.lastScannedCustomTime) > 0.05);
+      const timeDelta = Math.abs(curVidTime - this.lastScannedCustomTime);
+      const customFrameChanged = this.isCustomVideo && (
+        this.lastScannedCustomTime < 0 ||
+        (this.isPlaying ? timeDelta >= 0.12 : timeDelta > 0.05)
+      );
       const shouldScan = hasChosenTarget && isVideoReady && !this.cameraScanBusy && (this.isLiveCamera ? this.isPlaying : customFrameChanged);
 
       if (shouldScan) {
         this.cameraScanBusy = true;
         try {
+          const nextSeq = (this.videoScanSeq || 0) + 1;
           const scanOpts = this.isLiveCamera
             ? { minConfidence: 0.28, minBoxSize: 20, enhanceContrast: true, validateTexture: true, tiledScan: false }
-            : { minConfidence: 0.60, minBoxSize: 26, minVideoBoxPx: 26, enhanceContrast: false, validateTexture: true, tiledScan: true };
+            : {
+                minConfidence: 0.60,
+                minBoxSize: 26,
+                minVideoBoxPx: 26,
+                enhanceContrast: false,
+                validateTexture: true,
+                tiledScan: true,
+                forceTiled: !this.isPlaying || (nextSeq % 8 === 0),
+                maxEmbeds: 5
+              };
           const dets = await this.neuralEngine.detectFacesFromVideo(this.videoElem, scanOpts);
 
           if (this.isLiveCamera) {
@@ -2540,13 +2575,12 @@ class CCTVVisionSearchApp {
             }
           } else if (this.isCustomVideo) {
             this.lastScannedCustomTime = curVidTime;
-            const scanSeq = (this.videoScanSeq || 0) + 1;
-            this.videoScanSeq = scanSeq;
+            this.videoScanSeq = nextSeq;
             if (dets.length > 0) {
-              dets.forEach(d => { d.scanSeq = scanSeq; });
+              dets.forEach(d => { d.scanSeq = nextSeq; });
               this.customVideoDetections = dets;
               this.lastCustomVideoDetectionTime = performance.now();
-            } else if (!this.isPlaying || performance.now() - this.lastCustomVideoDetectionTime > 450) {
+            } else if (!this.isPlaying || performance.now() - this.lastCustomVideoDetectionTime > 1200) {
               this.customVideoDetections = [];
             }
           }
@@ -2558,7 +2592,8 @@ class CCTVVisionSearchApp {
       }
 
       if (this.isLiveCamera || this.isCustomVideo) {
-        this.cameraScanTimer = setTimeout(scanOnce, 30);
+        const loopDelay = this.isCustomVideo ? 220 : 80;
+        this.cameraScanTimer = setTimeout(scanOnce, loopDelay);
       }
     };
 
@@ -3784,7 +3819,7 @@ class CCTVVisionSearchApp {
       }
 
       this.renderNeuralTrackedVideo(this.customVideoDetections, this.lastCustomVideoDetectionTime, {
-        holdMs: (this.isPlaying && !this.videoElem.ended) ? 900 : Infinity,
+        holdMs: (this.isPlaying && !this.videoElem.ended) ? 2000 : Infinity,
         sourceWord: "VIDEO",
         emptyPrompt: "NO TARGET FACE DETECTED",
         matchThreshold: this.neuralEngine.MATCH_THRESHOLD,
