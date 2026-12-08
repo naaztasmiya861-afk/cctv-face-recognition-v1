@@ -18,7 +18,6 @@ export default function RootLayout({ children }) {
         />
       </head>
       <body>
-        <Script src="/vendor/face-api.js" strategy="beforeInteractive" />
         <Script src="/ort/ort.wasm.min.js" strategy="beforeInteractive" />
         {children}
       </body>

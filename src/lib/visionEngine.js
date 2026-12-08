@@ -361,7 +361,7 @@ class BiometricPhotoMatcher {
   }
 }
 
-// --- 4B. ArcFace 512-D Cosine Detection & Recognition Engine (InsightFace w600k_mbf.onnx) ---
+// --- 4B. SCRFD & RetinaFace Detection + ArcFace 512-D Cosine Recognition Engine ---
 const ARCFACE_REF_PTS = [
   [38.2946, 51.6963],
   [73.5318, 51.5014],
@@ -370,19 +370,32 @@ const ARCFACE_REF_PTS = [
   [70.7299, 92.2041]
 ];
 
+const DETECTOR_INPUT_SIZE = 640;
+
 class NeuralFaceEngine {
   constructor() {
     this.isReady = false;
     this.loadPromise = null;
     this.lastError = "";
+    this.scrfdSession = null;
+    this.scrfdInputName = "input.1";
+    this.scrfdOutputNames = [];
+    this.retinaSession = null;
+    this.retinaInputName = "input";
+    this.retinaOutputNames = [];
     this.arcfaceSession = null;
     this.arcfaceInputName = "input.1";
     this.arcfaceOutputName = "516";
     this._ortQueue = Promise.resolve();
     this.descriptorCache = new Map(); // cacheKey -> Float32Array(512) | null
     this.pendingKeys = new Set();
-    this.captureCanvas = document.createElement("canvas");
-    this.captureCtx = this.captureCanvas.getContext("2d", { willReadFrequently: true });
+    this.detCanvas = document.createElement("canvas");
+    this.detCanvas.width = DETECTOR_INPUT_SIZE;
+    this.detCanvas.height = DETECTOR_INPUT_SIZE;
+    this.detCtx = this.detCanvas.getContext("2d", { willReadFrequently: true });
+    this.scrfdTensorBuf = new Float32Array(3 * DETECTOR_INPUT_SIZE * DETECTOR_INPUT_SIZE);
+    this.retinaTensorBuf = new Float32Array(3 * DETECTOR_INPUT_SIZE * DETECTOR_INPUT_SIZE);
+    this.retinaPriors = this.buildRetinaPriors(DETECTOR_INPUT_SIZE);
     this.frameCanvas = document.createElement("canvas");
     this.frameCtx = this.frameCanvas.getContext("2d", { willReadFrequently: true });
     this.padCanvas = document.createElement("canvas");
@@ -401,13 +414,33 @@ class NeuralFaceEngine {
     this.MARGIN_THRESHOLD = 0.06;
   }
 
+  buildRetinaPriors(size = DETECTOR_INPUT_SIZE) {
+    const strides = [8, 16, 32];
+    const minSizes = [[16, 32], [64, 128], [256, 512]];
+    const priors = [];
+    for (let k = 0; k < strides.length; k++) {
+      const step = strides[k];
+      const fw = Math.ceil(size / step);
+      const fh = Math.ceil(size / step);
+      for (let i = 0; i < fh; i++) {
+        for (let j = 0; j < fw; j++) {
+          for (const ms of minSizes[k]) {
+            priors.push([
+              ((j + 0.5) * step) / size,
+              ((i + 0.5) * step) / size,
+              ms / size,
+              ms / size
+            ]);
+          }
+        }
+      }
+    }
+    return priors;
+  }
+
   async ensureLoaded() {
     if (this.isReady) return true;
     if (this.loadPromise) return this.loadPromise;
-    if (typeof window.faceapi === "undefined") {
-      this.lastError = "FACE DETECTOR SCRIPT NOT LOADED";
-      return false;
-    }
     if (typeof window.ort === "undefined") {
       this.lastError = "ONNX RUNTIME WEB NOT LOADED";
       return false;
@@ -419,14 +452,25 @@ class NeuralFaceEngine {
         window.ort.env.wasm.wasmPaths = "/ort/";
         window.ort.env.wasm.numThreads = 1;
 
-        const [arcSession] = await Promise.all([
-          window.ort.InferenceSession.create(`${modelUri}/w600k_mbf.onnx`, {
+        const [scrfdSession, retinaSession, arcSession] = await Promise.all([
+          window.ort.InferenceSession.create(`${modelUri}/det_500m.onnx`, {
             executionProviders: ["wasm"]
           }),
-          window.faceapi.nets.tinyFaceDetector.loadFromUri(modelUri),
-          window.faceapi.nets.ssdMobilenetv1.loadFromUri(modelUri),
-          window.faceapi.nets.faceLandmark68Net.loadFromUri(modelUri)
+          window.ort.InferenceSession.create(`${modelUri}/retinaface_mnet025.onnx`, {
+            executionProviders: ["wasm"]
+          }),
+          window.ort.InferenceSession.create(`${modelUri}/w600k_mbf.onnx`, {
+            executionProviders: ["wasm"]
+          })
         ]);
+
+        this.scrfdSession = scrfdSession;
+        this.scrfdInputName = scrfdSession.inputNames[0] || "input.1";
+        this.scrfdOutputNames = scrfdSession.outputNames || [];
+
+        this.retinaSession = retinaSession;
+        this.retinaInputName = retinaSession.inputNames[0] || "input";
+        this.retinaOutputNames = retinaSession.outputNames || [];
 
         this.arcfaceSession = arcSession;
         this.arcfaceInputName = arcSession.inputNames[0] || "input.1";
@@ -436,13 +480,13 @@ class NeuralFaceEngine {
 
         const modelsPill = document.getElementById("models-status-pill");
         if (modelsPill) {
-          modelsPill.innerText = "ArcFace 512-D Ready";
+          modelsPill.innerText = "SCRFD + RetinaFace + ArcFace Ready";
           modelsPill.classList.add("loaded");
         }
         return true;
       } catch (err) {
-        console.error("Error loading ArcFace / landmark models:", err);
-        this.lastError = "FAILED TO LOAD ARCFACE ONNX WEIGHTS";
+        console.error("Error loading SCRFD / RetinaFace / ArcFace ONNX models:", err);
+        this.lastError = "FAILED TO LOAD SCRFD / RETINAFACE / ARCFACE ONNX WEIGHTS";
         this.loadPromise = null;
         return false;
       }
@@ -528,38 +572,200 @@ class NeuralFaceEngine {
     return { a, b, tx, ty };
   }
 
-  getFivePointLandmarks(landmarks) {
-    if (!landmarks) return null;
-    const leftEye = landmarks.getLeftEye();
-    const rightEye = landmarks.getRightEye();
-    const nose = landmarks.getNose();
-    const mouth = landmarks.getMouth();
-    if (!leftEye.length || !rightEye.length || !nose.length || mouth.length < 7) return null;
-
-    const avgPt = (pts) => [
-      pts.reduce((s, p) => s + p.x, 0) / pts.length,
-      pts.reduce((s, p) => s + p.y, 0) / pts.length
-    ];
-    const noseTip = nose[Math.min(3, nose.length - 1)];
-    const leftMouth = mouth[0];
-    const rightMouth = mouth[6];
-    return [
-      avgPt(leftEye),
-      avgPt(rightEye),
-      [noseTip.x, noseTip.y],
-      [leftMouth.x, leftMouth.y],
-      [rightMouth.x, rightMouth.y]
-    ];
-  }
-
-  runArcFaceSession(tensor) {
-    const exec = async () => {
-      const outMap = await this.arcfaceSession.run({ [this.arcfaceInputName]: tensor });
-      return outMap[this.arcfaceOutputName].data;
-    };
+  runOrtSession(session, feeds) {
+    const exec = async () => session.run(feeds);
     const next = this._ortQueue.then(exec, exec);
     this._ortQueue = next.catch(() => {});
     return next;
+  }
+
+  async runArcFaceSession(tensor) {
+    const outMap = await this.runOrtSession(this.arcfaceSession, { [this.arcfaceInputName]: tensor });
+    return outMap[this.arcfaceOutputName].data;
+  }
+
+  applyBoxNMS(dets, iouThreshold = 0.40) {
+    if (!Array.isArray(dets) || dets.length <= 1) return dets || [];
+    const sorted = [...dets].sort((a, b) => b.score - a.score);
+    const keep = [];
+    for (const det of sorted) {
+      const dup = keep.some(k => this.computeBoxIoU(k.box, det.box) >= iouThreshold);
+      if (!dup) keep.push(det);
+    }
+    return keep;
+  }
+
+  prepareDetectorInput(sourceEl, enhanceContrast = false) {
+    const sw = sourceEl.videoWidth || sourceEl.naturalWidth || sourceEl.width || 0;
+    const sh = sourceEl.videoHeight || sourceEl.naturalHeight || sourceEl.height || 0;
+    if (!sw || !sh) return null;
+
+    const size = DETECTOR_INPUT_SIZE;
+    const detScale = Math.min(size / sw, size / sh);
+    const dw = Math.max(1, Math.round(sw * detScale));
+    const dh = Math.max(1, Math.round(sh * detScale));
+
+    this.detCtx.fillStyle = "#000000";
+    this.detCtx.fillRect(0, 0, size, size);
+    this.detCtx.filter = enhanceContrast ? "contrast(1.16) saturate(1.05)" : "none";
+    this.detCtx.drawImage(sourceEl, 0, 0, sw, sh, 0, 0, dw, dh);
+    this.detCtx.filter = "none";
+
+    return {
+      imgData: this.detCtx.getImageData(0, 0, size, size).data,
+      detScale,
+      srcW: sw,
+      srcH: sh
+    };
+  }
+
+  normalizeDecodedDetection(x1, y1, x2, y2, pts, score, detScale, srcW, srcH, detectorName) {
+    const bx1 = Math.max(0, Math.min(srcW, x1 / detScale));
+    const by1 = Math.max(0, Math.min(srcH, y1 / detScale));
+    const bx2 = Math.max(0, Math.min(srcW, x2 / detScale));
+    const by2 = Math.max(0, Math.min(srcH, y2 / detScale));
+    const bw = bx2 - bx1;
+    const bh = by2 - by1;
+    if (bw <= 4 || bh <= 4) return null;
+    const fivePts = pts.map(([px, py]) => [px / detScale, py / detScale]);
+    return {
+      box: { x: bx1, y: by1, width: bw, height: bh },
+      fivePts,
+      score,
+      detector: detectorName
+    };
+  }
+
+  async detectWithScrfd(prep, minConf = 0.40) {
+    if (!this.scrfdSession || !prep) return [];
+    const { imgData, detScale, srcW, srcH } = prep;
+    const size = DETECTOR_INPUT_SIZE;
+    const plane = size * size;
+    const buf = this.scrfdTensorBuf;
+
+    for (let p = 0; p < plane; p++) {
+      const idx = p * 4;
+      buf[p] = (imgData[idx] - 127.5) / 128.0;
+      buf[plane + p] = (imgData[idx + 1] - 127.5) / 128.0;
+      buf[2 * plane + p] = (imgData[idx + 2] - 127.5) / 128.0;
+    }
+
+    const tensor = new window.ort.Tensor("float32", buf, [1, 3, size, size]);
+    const outMap = await this.runOrtSession(this.scrfdSession, { [this.scrfdInputName]: tensor });
+
+    const byStride = { 8: {}, 16: {}, 32: {} };
+    const anchorToStride = { 12800: 8, 3200: 16, 800: 32 };
+    for (const name of this.scrfdOutputNames) {
+      const t = outMap[name];
+      if (!t || !t.dims || t.dims.length < 2) continue;
+      const stride = anchorToStride[t.dims[0]];
+      if (!stride) continue;
+      if (t.dims[1] === 1) byStride[stride].scores = t.data;
+      else if (t.dims[1] === 4) byStride[stride].bboxes = t.data;
+      else if (t.dims[1] === 10) byStride[stride].kps = t.data;
+    }
+
+    const raw = [];
+    for (const stride of [8, 16, 32]) {
+      const head = byStride[stride];
+      if (!head.scores || !head.bboxes || !head.kps) continue;
+      const cols = size / stride;
+      for (let i = 0; i < head.scores.length; i++) {
+        const sc = head.scores[i];
+        if (sc < minConf) continue;
+        const cell = Math.floor(i / 2);
+        const cx = (cell % cols) * stride;
+        const cy = Math.floor(cell / cols) * stride;
+        const bOff = i * 4;
+        const kOff = i * 10;
+        const det = this.normalizeDecodedDetection(
+          cx - head.bboxes[bOff] * stride,
+          cy - head.bboxes[bOff + 1] * stride,
+          cx + head.bboxes[bOff + 2] * stride,
+          cy + head.bboxes[bOff + 3] * stride,
+          [0, 1, 2, 3, 4].map(k => [
+            cx + head.kps[kOff + k * 2] * stride,
+            cy + head.kps[kOff + k * 2 + 1] * stride
+          ]),
+          sc,
+          detScale,
+          srcW,
+          srcH,
+          "scrfd"
+        );
+        if (det) raw.push(det);
+      }
+    }
+    return this.applyBoxNMS(raw, 0.40);
+  }
+
+  async detectWithRetinaFace(prep, minConf = 0.50) {
+    if (!this.retinaSession || !prep) return [];
+    const { imgData, detScale, srcW, srcH } = prep;
+    const size = DETECTOR_INPUT_SIZE;
+    const plane = size * size;
+    const buf = this.retinaTensorBuf;
+
+    for (let p = 0; p < plane; p++) {
+      const idx = p * 4;
+      buf[p] = imgData[idx + 2] - 104.0;
+      buf[plane + p] = imgData[idx + 1] - 117.0;
+      buf[2 * plane + p] = imgData[idx] - 123.0;
+    }
+
+    const tensor = new window.ort.Tensor("float32", buf, [1, 3, size, size]);
+    const outMap = await this.runOrtSession(this.retinaSession, { [this.retinaInputName]: tensor });
+    const loc = (outMap.loc || outMap[this.retinaOutputNames[0]])?.data;
+    const conf = (outMap.conf || outMap[this.retinaOutputNames[1]])?.data;
+    const landms = (outMap.landmarks || outMap[this.retinaOutputNames[2]])?.data;
+    if (!loc || !conf || !landms) return [];
+
+    const raw = [];
+    const priors = this.retinaPriors;
+    for (let i = 0; i < priors.length; i++) {
+      const sc = conf[i * 2 + 1];
+      if (sc < minConf) continue;
+      const [px, py, pw, ph] = priors[i];
+      const lOff = i * 4;
+      const cx = px + loc[lOff] * 0.1 * pw;
+      const cy = py + loc[lOff + 1] * 0.1 * ph;
+      const bw = pw * Math.exp(loc[lOff + 2] * 0.2);
+      const bh = ph * Math.exp(loc[lOff + 3] * 0.2);
+      const kOff = i * 10;
+      const pts = [0, 1, 2, 3, 4].map(k => [
+        (px + landms[kOff + k * 2] * 0.1 * pw) * size,
+        (py + landms[kOff + k * 2 + 1] * 0.1 * ph) * size
+      ]);
+      const det = this.normalizeDecodedDetection(
+        (cx - bw / 2) * size,
+        (cy - bh / 2) * size,
+        (cx + bw / 2) * size,
+        (cy + bh / 2) * size,
+        pts,
+        sc,
+        detScale,
+        srcW,
+        srcH,
+        "retinaface"
+      );
+      if (det) raw.push(det);
+    }
+    return this.applyBoxNMS(raw, 0.40);
+  }
+
+  async detectDualScans(sourceEl, opts = {}) {
+    const prep = this.prepareDetectorInput(sourceEl, !!opts.enhanceContrast);
+    if (!prep) return [];
+    const scrfdMin = opts.scrfdMinConf ?? 0.40;
+    const retinaMin = opts.retinaMinConf ?? Math.max(0.50, scrfdMin);
+    const scrfdDets = await this.detectWithScrfd(prep, scrfdMin);
+    if (opts.yieldBetween) await this.yieldToUI();
+    let retinaDets = [];
+    if (opts.useRetina !== false) {
+      retinaDets = await this.detectWithRetinaFace(prep, retinaMin);
+      if (opts.yieldBetween) await this.yieldToUI();
+    }
+    return this.applyBoxNMS([...scrfdDets, ...retinaDets], 0.42);
   }
 
   async extractArcFaceFromPoints(sourceEl, srcPts) {
@@ -595,13 +801,6 @@ class NeuralFaceEngine {
     const unitVec = new Float32Array(512);
     for (let i = 0; i < 512; i++) unitVec[i] = rawVec[i] / norm;
     return unitVec;
-  }
-
-  async extractArcFaceFromLandmarks(sourceEl, landmarks) {
-    if (!landmarks) return null;
-    const srcPts = this.getFivePointLandmarks(landmarks);
-    if (!srcPts) return null;
-    return this.extractArcFaceFromPoints(sourceEl, srcPts);
   }
 
   async ensurePersonDescriptor(person) {
@@ -664,33 +863,20 @@ class NeuralFaceEngine {
     }
   }
 
-  isPlausibleFace(det, minBoxSize = 28) {
-    if (!det || !det.detection || !det.landmarks) return false;
-    const box = det.detection.box;
+  isPlausibleFace(box, fivePts, minBoxSize = 20) {
+    if (!box || !Array.isArray(fivePts) || fivePts.length < 5) return false;
     if (box.width < minBoxSize || box.height < minBoxSize) return false;
     const aspect = box.width / box.height;
-    if (aspect < 0.55 || aspect > 1.35) return false;
+    if (aspect < 0.52 || aspect > 1.42) return false;
 
-    // Validate 68-point facial anatomy: eyes separated horizontally, nose between eyes and mouth
-    const leftEye = det.landmarks.getLeftEye();
-    const rightEye = det.landmarks.getRightEye();
-    const nose = det.landmarks.getNose();
-    const mouth = det.landmarks.getMouth();
-    if (!leftEye.length || !rightEye.length || !nose.length || !mouth.length) return false;
+    const [leftEye, rightEye, nose, leftMouth, rightMouth] = fivePts;
+    const eyeY = (leftEye[1] + rightEye[1]) / 2;
+    const noseY = nose[1];
+    const mouthY = (leftMouth[1] + rightMouth[1]) / 2;
 
-    const avgX = (pts) => pts.reduce((s, p) => s + p.x, 0) / pts.length;
-    const avgY = (pts) => pts.reduce((s, p) => s + p.y, 0) / pts.length;
-    const leftEyeX = avgX(leftEye);
-    const rightEyeX = avgX(rightEye);
-    const leftEyeY = avgY(leftEye);
-    const rightEyeY = avgY(rightEye);
-    const eyeY = (leftEyeY + rightEyeY) / 2;
-    const noseTipY = nose[Math.min(3, nose.length - 1)].y;
-    const mouthY = avgY(mouth);
-
-    if (Math.abs(rightEyeX - leftEyeX) < box.width * 0.14) return false;
-    if (Math.abs(leftEyeY - rightEyeY) > box.height * 0.28) return false;
-    if (noseTipY <= eyeY || noseTipY >= mouthY) return false;
+    if (Math.abs(rightEye[0] - leftEye[0]) < box.width * 0.14) return false;
+    if (Math.abs(leftEye[1] - rightEye[1]) > box.height * 0.30) return false;
+    if (noseY <= eyeY || noseY >= mouthY) return false;
     return mouthY > eyeY + box.height * 0.10;
   }
 
@@ -747,25 +933,48 @@ class NeuralFaceEngine {
     }
   }
 
-  computeEyeAspectRatio(eyePts) {
-    if (!Array.isArray(eyePts) || eyePts.length < 6) return null;
-    const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-    const denom = 2 * d(eyePts[0], eyePts[3]);
-    if (denom <= 1e-4) return null;
-    return (d(eyePts[1], eyePts[5]) + d(eyePts[2], eyePts[4])) / denom;
+  computeEyeOpenProxy(srcCtx, srcW, srcH, box, eyePt) {
+    if (!srcCtx || !eyePt || box.height < 44) return null;
+    const rx = Math.max(4, Math.round(box.width * 0.08));
+    const ry = Math.max(3, Math.round(box.height * 0.05));
+    const sx = Math.max(0, Math.round(eyePt[0] - rx));
+    const sy = Math.max(0, Math.round(eyePt[1] - ry));
+    const pw = Math.min(srcW - sx, rx * 2);
+    const ph = Math.min(srcH - sy, ry * 2);
+    if (pw < 5 || ph < 5) return null;
+
+    const data = srcCtx.getImageData(sx, sy, pw, ph).data;
+    const midY0 = Math.floor(ph * 0.3);
+    const midY1 = Math.ceil(ph * 0.7);
+    let innerSum = 0, innerCount = 0;
+    let outerSum = 0, outerCount = 0;
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        const i = (y * pw + x) * 4;
+        const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        if (y >= midY0 && y <= midY1) {
+          innerSum += luma;
+          innerCount++;
+        } else {
+          outerSum += luma;
+          outerCount++;
+        }
+      }
+    }
+    if (!innerCount || !outerCount) return null;
+    const contrast = Math.max(0, (outerSum / outerCount - innerSum / innerCount) / 90);
+    return 0.18 + Math.min(0.12, contrast * 0.14);
   }
 
-  computeLivenessTelemetry(det) {
+  computeLivenessTelemetry(srcCtx, srcW, srcH, box, fivePts) {
     try {
-      const box = det.detection.box;
-      const leftEar = this.computeEyeAspectRatio(det.landmarks.getLeftEye());
-      const rightEar = this.computeEyeAspectRatio(det.landmarks.getRightEye());
+      if (!box || !Array.isArray(fivePts) || fivePts.length < 5) return { ear: null, yaw: null };
+      const leftEar = this.computeEyeOpenProxy(srcCtx, srcW, srcH, box, fivePts[0]);
+      const rightEar = this.computeEyeOpenProxy(srcCtx, srcW, srcH, box, fivePts[1]);
       const ear = (leftEar !== null && rightEar !== null)
         ? (leftEar + rightEar) / 2
         : (leftEar ?? rightEar ?? null);
-      const nose = det.landmarks.getNose();
-      const noseTip = nose && nose.length ? nose[Math.min(3, nose.length - 1)] : null;
-      const yaw = (noseTip && box.width > 0) ? (noseTip.x - box.x) / box.width : null;
+      const yaw = box.width > 0 ? (fivePts[2][0] - box.x) / box.width : null;
       return { ear, yaw };
     } catch (e) {
       return { ear: null, yaw: null };
@@ -783,13 +992,12 @@ class NeuralFaceEngine {
     if (!ok || !inputEl) return null;
     try {
       let srcEl = inputEl;
-      let det = await window.faceapi
-        .detectSingleFace(srcEl, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.22 }))
-        .withFaceLandmarks();
+      let dets = await this.detectDualScans(srcEl, { scrfdMinConf: 0.34, retinaMinConf: 0.42, useRetina: true });
+      let best = dets[0] || null;
 
       const iw = inputEl.naturalWidth || inputEl.width || 0;
       const ih = inputEl.naturalHeight || inputEl.height || 0;
-      if (!det && iw > 0 && ih > 0) {
+      if (!best && iw > 0 && ih > 0) {
         const upScale = iw < 240 ? 2 : 1;
         const w = iw * upScale;
         const h = ih * upScale;
@@ -802,20 +1010,14 @@ class NeuralFaceEngine {
         this.padCtx.drawImage(inputEl, Math.round((padW - w) / 2), Math.round((padH - h) / 2), w, h);
         srcEl = this.padCanvas;
 
-        det = await window.faceapi
-          .detectSingleFace(srcEl, new window.faceapi.SsdMobilenetv1Options({ minConfidence: 0.18 }))
-          .withFaceLandmarks();
-        if (!det) {
-          det = await window.faceapi
-            .detectSingleFace(srcEl, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.16 }))
-            .withFaceLandmarks();
-        }
+        dets = await this.detectDualScans(srcEl, { scrfdMinConf: 0.22, retinaMinConf: 0.30, useRetina: true });
+        best = dets[0] || null;
       }
 
-      if (!det || !det.landmarks) return null;
-      const descriptor = await this.extractArcFaceFromLandmarks(srcEl, det.landmarks);
+      if (!best || !best.fivePts) return null;
+      const descriptor = await this.extractArcFaceFromPoints(srcEl, best.fivePts);
       if (!descriptor) return null;
-      return { descriptor, detection: det.detection, landmarks: det.landmarks };
+      return { descriptor, box: best.box, fivePts: best.fivePts, score: best.score };
     } catch (e) {
       return null;
     }
@@ -842,8 +1044,9 @@ class NeuralFaceEngine {
     const vh = videoElem.videoHeight;
     if (!vw || !vh) return [];
 
-    const minConfidence = options.minConfidence || 0.30;
-    const minBoxSize = options.minBoxSize || 16;
+    const minConfidence = options.minConfidence || 0.42;
+    const retinaMinConf = options.retinaMinConf || Math.max(0.50, minConfidence);
+    const minBoxSize = options.minBoxSize || 18;
 
     // Freeze one crisp frame snapshot so async yields & zoomed tile crops stay aligned
     const frameScale = Math.min(1, 1280 / vw);
@@ -857,44 +1060,23 @@ class NeuralFaceEngine {
     this.frameCtx.drawImage(videoElem, 0, 0, fw, fh);
     this.frameCtx.filter = "none";
 
-    const scale = Math.min(1, 960 / fw);
-    const cw = Math.round(fw * scale);
-    const ch = Math.round(fh * scale);
-    if (this.captureCanvas.width !== cw || this.captureCanvas.height !== ch) {
-      this.captureCanvas.width = cw;
-      this.captureCanvas.height = ch;
-    }
-    this.captureCtx.drawImage(this.frameCanvas, 0, 0, fw, fh, 0, 0, cw, ch);
-
-    const detOpts = new window.faceapi.SsdMobilenetv1Options({ minConfidence, maxResults: 15 });
-    const fullDets = await window.faceapi
-      .detectAllFaces(this.captureCanvas, detOpts)
-      .withFaceLandmarks();
-    await this.yieldToUI();
-
     const candidates = [];
-    const pushCandidates = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, scaleX, scaleY, refW, refH) => {
+    const pushCandidates = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY) => {
       dets.forEach(d => {
-        const canvasMinBox = Math.max(10, Math.round(minBoxSize * scaleX));
-        if (!this.isPlausibleFace(d, canvasMinBox)) return;
-        if (options.validateTexture && !this.hasValidFaceStructureAndTexture(srcCtx, srcW, srcH, d.detection.box)) return;
+        if (!this.isPlausibleFace(d.box, d.fivePts, minBoxSize)) return;
+        if (options.validateTexture && !this.hasValidFaceStructureAndTexture(srcCtx, srcW, srcH, d.box)) return;
         const normBox = {
-          x: Math.max(0, (srcOffsetX + d.detection.box.x / scaleX) / refW),
-          y: Math.max(0, (srcOffsetY + d.detection.box.y / scaleY) / refH),
-          width: Math.min(1, (d.detection.box.width / scaleX) / refW),
-          height: Math.min(1, (d.detection.box.height / scaleY) / refH)
+          x: Math.max(0, (srcOffsetX + d.box.x) / fw),
+          y: Math.max(0, (srcOffsetY + d.box.y) / fh),
+          width: Math.min(1, d.box.width / fw),
+          height: Math.min(1, d.box.height / fh)
         };
         if (options.minVideoBoxPx && normBox.height * vh < options.minVideoBoxPx) return;
-        const rawFivePts = this.getFivePointLandmarks(d.landmarks);
-        if (!rawFivePts) return;
-        const frameFivePts = rawFivePts.map(([px, py]) => [
-          srcOffsetX + px / scaleX,
-          srcOffsetY + py / scaleY
-        ]);
-        const liveness = this.computeLivenessTelemetry(d);
+        const frameFivePts = d.fivePts.map(([px, py]) => [srcOffsetX + px, srcOffsetY + py]);
+        const liveness = this.computeLivenessTelemetry(srcCtx, srcW, srcH, d.box, d.fivePts);
         candidates.push({
           normBox,
-          score: d.detection.score || 0,
+          score: d.score || 0,
           frameFivePts,
           ear: liveness.ear,
           yaw: liveness.yaw
@@ -902,18 +1084,21 @@ class NeuralFaceEngine {
       });
     };
 
-    pushCandidates(fullDets, this.captureCtx, cw, ch, 0, 0, scale, scale, fw, fh);
+    const fullDets = await this.detectDualScans(this.frameCanvas, {
+      scrfdMinConf: minConfidence,
+      retinaMinConf,
+      useRetina: true,
+      yieldBetween: true
+    });
+    pushCandidates(fullDets, this.frameCtx, fw, fh, 0, 0);
 
-    // Zoomed 3x2 tiles on frozen frameCanvas for small/distant street faces
+    // Zoomed 3x2 tiles using SCRFD on frozen frameCanvas for small/distant street faces
     if (options.tiledScan && fw >= 480 && fh >= 270) {
       const srcTileW = Math.round(fw * 0.38);
       const srcTileH = Math.round(fh * 0.58);
-      const tileScale = Math.min(1, 640 / srcTileW);
-      const tw = Math.round(srcTileW * tileScale);
-      const th = Math.round(srcTileH * tileScale);
-      if (this.tileCanvas.width !== tw || this.tileCanvas.height !== th) {
-        this.tileCanvas.width = tw;
-        this.tileCanvas.height = th;
+      if (this.tileCanvas.width !== srcTileW || this.tileCanvas.height !== srcTileH) {
+        this.tileCanvas.width = srcTileW;
+        this.tileCanvas.height = srcTileH;
       }
 
       const xStarts = [0, Math.round((fw - srcTileW) / 2), fw - srcTileW];
@@ -925,29 +1110,23 @@ class NeuralFaceEngine {
         }
       }
 
-      // Scan all 6 tiles if full-frame found nothing (or paused scrub), otherwise scan 2 rotating tiles per cycle
       const tilesToRun = (candidates.length === 0 || options.forceTiled)
         ? allTiles
         : [allTiles[this.tileCursor % allTiles.length], allTiles[(this.tileCursor + 1) % allTiles.length]];
       this.tileCursor = (this.tileCursor + tilesToRun.length) % allTiles.length;
 
-      const tileDetOpts = new window.faceapi.SsdMobilenetv1Options({
-        minConfidence: Math.max(0.50, minConfidence),
-        maxResults: 15
-      });
-
+      const tileMinConf = Math.max(0.46, minConfidence);
       for (const { ox, oy } of tilesToRun) {
-        this.tileCtx.drawImage(this.frameCanvas, ox, oy, srcTileW, srcTileH, 0, 0, tw, th);
-        const tileDets = await window.faceapi
-          .detectAllFaces(this.tileCanvas, tileDetOpts)
-          .withFaceLandmarks();
-        pushCandidates(tileDets, this.tileCtx, tw, th, ox, oy, tileScale, tileScale, fw, fh);
+        this.tileCtx.drawImage(this.frameCanvas, ox, oy, srcTileW, srcTileH, 0, 0, srcTileW, srcTileH);
+        const tilePrep = this.prepareDetectorInput(this.tileCanvas, false);
+        const tileDets = await this.detectWithScrfd(tilePrep, tileMinConf);
+        pushCandidates(tileDets, this.tileCtx, srcTileW, srcTileH, ox, oy);
         await this.yieldToUI();
       }
     }
 
     candidates.sort((a, b) => b.score - a.score);
-    const maxEmbeds = options.maxEmbeds || 6;
+    const maxEmbeds = options.maxEmbeds || 10;
     const merged = [];
     for (const item of candidates) {
       if (merged.length >= maxEmbeds) break;
@@ -2569,9 +2748,10 @@ class CCTVVisionSearchApp {
         try {
           const nextSeq = (this.videoScanSeq || 0) + 1;
           const scanOpts = this.isLiveCamera
-            ? { minConfidence: 0.28, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
+            ? { minConfidence: 0.35, retinaMinConf: 0.45, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
             : {
-                minConfidence: 0.48,
+                minConfidence: 0.46,
+                retinaMinConf: 0.54,
                 minBoxSize: 20,
                 minVideoBoxPx: 20,
                 enhanceContrast: false,
