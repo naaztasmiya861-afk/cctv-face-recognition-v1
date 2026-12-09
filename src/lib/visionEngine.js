@@ -458,6 +458,9 @@ class NeuralFaceEngine {
           }),
           window.ort.InferenceSession.create(`${modelUri}/retinaface_mnet025.onnx`, {
             executionProviders: ["wasm"]
+          }).catch((err) => {
+            console.warn("RetinaFace model not found, continuing without it", err);
+            return null;
           }),
           window.ort.InferenceSession.create(`${modelUri}/w600k_mbf.onnx`, {
             executionProviders: ["wasm"]
@@ -469,8 +472,10 @@ class NeuralFaceEngine {
         this.scrfdOutputNames = scrfdSession.outputNames || [];
 
         this.retinaSession = retinaSession;
-        this.retinaInputName = retinaSession.inputNames[0] || "input";
-        this.retinaOutputNames = retinaSession.outputNames || [];
+        if (retinaSession) {
+          this.retinaInputName = retinaSession.inputNames[0] || "input";
+          this.retinaOutputNames = retinaSession.outputNames || [];
+        }
 
         this.arcfaceSession = arcSession;
         this.arcfaceInputName = arcSession.inputNames[0] || "input.1";
@@ -575,7 +580,7 @@ class NeuralFaceEngine {
   runOrtSession(session, feeds) {
     const exec = async () => session.run(feeds);
     const next = this._ortQueue.then(exec, exec);
-    this._ortQueue = next.catch(() => {});
+    this._ortQueue = next.catch(() => { });
     return next;
   }
 
@@ -841,7 +846,7 @@ class NeuralFaceEngine {
           headers: { "Content-Type": "application/json" },
           credentials: "same-origin",
           body: JSON.stringify(person)
-        }).catch(() => {});
+        }).catch(() => { });
       }
 
       return descriptor;
@@ -1446,7 +1451,7 @@ class CCTVVisionSearchApp {
           });
           const data = await res.json();
           if (res.ok && data.authenticated && data.officer) {
-            try { sessionStorage.setItem(TAB_SESSION_KEY, "1"); } catch {}
+            try { sessionStorage.setItem(TAB_SESSION_KEY, "1"); } catch { }
             if (errorBox) errorBox.style.display = "none";
             await showApp(data.officer);
           } else {
@@ -1466,10 +1471,10 @@ class CCTVVisionSearchApp {
 
     if (signOutBtn) {
       signOutBtn.addEventListener("click", async () => {
-        try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch {}
+        try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch { }
         try {
           await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-        } catch (err) {}
+        } catch (err) { }
         this.authenticatedOfficer = null;
         this.stopLiveCamera(false);
         if (this.isCustomVideo && this.videoElem) {
@@ -1484,7 +1489,7 @@ class CCTVVisionSearchApp {
     let hasTabSession = false;
     try {
       hasTabSession = sessionStorage.getItem(TAB_SESSION_KEY) === "1";
-    } catch {}
+    } catch { }
 
     if (hasTabSession) {
       try {
@@ -1496,8 +1501,8 @@ class CCTVVisionSearchApp {
             return;
           }
         }
-      } catch {}
-      try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch {}
+      } catch { }
+      try { sessionStorage.removeItem(TAB_SESSION_KEY); } catch { }
       showLogin();
     } else {
       showLogin();
@@ -1505,7 +1510,7 @@ class CCTVVisionSearchApp {
         method: "POST",
         credentials: "same-origin",
         signal: this._mountLogoutAbort.signal
-      }).catch(() => {});
+      }).catch(() => { });
     }
   }
 
@@ -1519,7 +1524,7 @@ class CCTVVisionSearchApp {
           return;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     if (!Array.isArray(this.officers)) {
       this.officers = [];
     }
@@ -1685,7 +1690,7 @@ class CCTVVisionSearchApp {
           };
         }
       }
-    } catch (e) {}
+    } catch (e) { }
 
     applyToEngine(current);
     syncUI(current);
@@ -1718,7 +1723,7 @@ class CCTVVisionSearchApp {
             credentials: "same-origin",
             body: JSON.stringify(nextCfg)
           });
-        } catch (e) {}
+        } catch (e) { }
         if (statusBadge) {
           statusBadge.style.display = "inline-flex";
           setTimeout(() => { statusBadge.style.display = "none"; }, 2200);
@@ -1737,7 +1742,7 @@ class CCTVVisionSearchApp {
             credentials: "same-origin",
             body: JSON.stringify(defaults)
           });
-        } catch (e) {}
+        } catch (e) { }
         if (statusBadge) {
           statusBadge.style.display = "inline-flex";
           setTimeout(() => { statusBadge.style.display = "none"; }, 2200);
@@ -1826,7 +1831,7 @@ class CCTVVisionSearchApp {
     this.updateTargetSelector();
     try {
       window.dispatchEvent(new CustomEvent("vision-gallery-updated"));
-    } catch (e) {}
+    } catch (e) { }
 
     // Refresh Filter Dropdown (if present)
     const filterSelect = document.getElementById("filter-person");
@@ -1922,7 +1927,7 @@ class CCTVVisionSearchApp {
     localStorage.removeItem(STORAGE_KEY);
     try {
       await fetch("/api/reset-gallery", { method: "POST" });
-    } catch (e) {}
+    } catch (e) { }
 
     this.gallery = [...INITIAL_GALLERY];
     this.gallery.forEach(p => {
@@ -2073,7 +2078,7 @@ class CCTVVisionSearchApp {
       this.customVideoDetections = [];
       this.lastCustomVideoDetectionTime = 0;
       this.confirmedClipMatch = null;
-    this.pendingClipHit = null;
+      this.pendingClipHit = null;
       this.currentCamId = e.target.value;
       this.currentTime = 0;
       document.getElementById("current-cam-badge").innerText = CAMERAS[this.currentCamId].name;
@@ -2106,7 +2111,7 @@ class CCTVVisionSearchApp {
         this.isPlaying = true;
         const playBtn = document.getElementById("btn-toggle-play");
         if (playBtn) playBtn.innerText = "Pause";
-        this.videoElem.play().catch(() => {});
+        this.videoElem.play().catch(() => { });
         this.startVideoScanLoop();
       }
     };
@@ -2195,7 +2200,7 @@ class CCTVVisionSearchApp {
     document.getElementById("btn-reset-video").addEventListener("click", () => {
       this.currentTime = 0;
       this.confirmedClipMatch = null;
-    this.pendingClipHit = null;
+      this.pendingClipHit = null;
       if (this.isCustomVideo) {
         this.videoElem.currentTime = 0;
       }
@@ -2328,9 +2333,10 @@ class CCTVVisionSearchApp {
     }
 
     this.videoElem.onloadedmetadata = () => {
-      const dur = Math.round(this.videoElem.duration);
-      document.getElementById("duration-display").innerText = 
-        `${String(Math.floor(dur / 60)).padStart(2, "0")}:${String(dur % 60).padStart(2, "0")}`;
+      const dur = Number.isFinite(this.videoElem.duration) ? this.videoElem.duration : 0;
+      document.getElementById("duration-display").innerText = this.formatDuration(dur);
+      this.currentTime = this.videoElem.currentTime || 0;
+      this.updateScrubber();
     };
 
     const hudElem = document.getElementById("hud-detection-label");
@@ -2349,7 +2355,7 @@ class CCTVVisionSearchApp {
       }
     }
     // Prewarm remaining gallery profiles in the background so playback starts immediately
-    this.neuralEngine.prewarmGallery(this.gallery).catch(() => {});
+    this.neuralEngine.prewarmGallery(this.gallery).catch(() => { });
     if (this.isCustomVideo && this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
       this.startVideoScanLoop();
     }
@@ -2509,7 +2515,7 @@ class CCTVVisionSearchApp {
             if (sw > 4 && sh > 4) {
               ctx.drawImage(this.videoElem, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
             }
-          } catch (e) {}
+          } catch (e) { }
         }
         if (borderColor) {
           ctx.strokeStyle = borderColor;
@@ -2750,16 +2756,16 @@ class CCTVVisionSearchApp {
           const scanOpts = this.isLiveCamera
             ? { minConfidence: 0.35, retinaMinConf: 0.45, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
             : {
-                minConfidence: 0.46,
-                retinaMinConf: 0.54,
-                minBoxSize: 20,
-                minVideoBoxPx: 20,
-                enhanceContrast: false,
-                validateTexture: true,
-                tiledScan: true,
-                forceTiled: !this.isPlaying,
-                maxEmbeds: 10
-              };
+              minConfidence: 0.46,
+              retinaMinConf: 0.54,
+              minBoxSize: 20,
+              minVideoBoxPx: 20,
+              enhanceContrast: false,
+              validateTexture: true,
+              tiledScan: true,
+              forceTiled: !this.isPlaying,
+              maxEmbeds: 10
+            };
           const dets = await this.neuralEngine.detectFacesFromVideo(this.videoElem, scanOpts);
 
           if (this.isLiveCamera) {
@@ -2850,7 +2856,7 @@ class CCTVVisionSearchApp {
     document.getElementById("enroll-photo-placeholder").style.display = "flex";
 
     this.onGalleryUpdated();
-    
+
     // Automatically set this newly enrolled person as the active target!
     this.selectTargetProfile(newPerson.id);
 
@@ -2918,7 +2924,7 @@ class CCTVVisionSearchApp {
 
         const isAuth = !!matchedPerson && matchScore >= 0.65;
         const sighting = {
-          id: `SIGHT_${camKey}_${idx}_${Math.floor(Math.random()*1000)}`,
+          id: `SIGHT_${camKey}_${idx}_${Math.floor(Math.random() * 1000)}`,
           camId: camKey,
           camName: cam.name,
           personId: matchedPerson ? matchedPerson.id : "UNKNOWN",
@@ -3357,7 +3363,7 @@ class CCTVVisionSearchApp {
           if (sw > 4 && sh > 4) {
             ctx.drawImage(this.videoElem, sx, sy, sw, sh, 0, 0, cvs.width, cvs.height);
           }
-        } catch (e) {}
+        } catch (e) { }
       }
     } else if (this.canvas) {
       // Capture live head & face crop directly from the main CCTV viewport
@@ -3370,7 +3376,7 @@ class CCTVVisionSearchApp {
         const faceBoxW = Math.min(cw - faceX, 110);
         const faceBoxH = Math.min(ch - faceY, 140);
         ctx.drawImage(this.canvas, faceX, faceY, faceBoxW, faceBoxH, 0, 0, cvs.width, cvs.height);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     ctx.strokeStyle = isAuth ? "#10b981" : "#ef4444";
@@ -3455,12 +3461,12 @@ class CCTVVisionSearchApp {
     this.gallery
       .filter(person => !q || (person.name || "").toLowerCase().includes(q) || (person.badge || "").toLowerCase().includes(q) || (person.dept || "").toLowerCase().includes(q))
       .forEach(person => {
-      const isTarget = person.id === this.selectedMatchTarget;
-      const initials = person.initials || (person.name || "UN").trim().slice(0, 2).toUpperCase();
-      const card = document.createElement("div");
-      card.className = `gallery-card ${isTarget ? "active-target" : ""}`;
-      card.title = "Click to set as Target Profile";
-      card.innerHTML = `
+        const isTarget = person.id === this.selectedMatchTarget;
+        const initials = person.initials || (person.name || "UN").trim().slice(0, 2).toUpperCase();
+        const card = document.createElement("div");
+        card.className = `gallery-card ${isTarget ? "active-target" : ""}`;
+        card.title = "Click to set as Target Profile";
+        card.innerHTML = `
         <div class="gallery-card-avatar" style="background:${person.color || "#3b82f6"};">
           ${initials}
         </div>
@@ -3476,19 +3482,19 @@ class CCTVVisionSearchApp {
         </div>
       `;
 
-      // Clicking anywhere on card sets as Target Profile for video search!
-      card.addEventListener("click", (e) => {
-        if (e.target.closest(".btn-delete-person")) return;
-        this.selectTargetProfile(person.id);
-      });
+        // Clicking anywhere on card sets as Target Profile for video search!
+        card.addEventListener("click", (e) => {
+          if (e.target.closest(".btn-delete-person")) return;
+          this.selectTargetProfile(person.id);
+        });
 
-      card.querySelector(".btn-delete-person").addEventListener("click", (e) => {
-        e.stopPropagation();
-        this.deletePerson(person.id);
-      });
+        card.querySelector(".btn-delete-person").addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.deletePerson(person.id);
+        });
 
-      container.appendChild(card);
-    });
+        container.appendChild(card);
+      });
   }
 
   // --- 12. Viewport Loop & Dynamic Input-to-Output Matching ---
@@ -3521,33 +3527,39 @@ class CCTVVisionSearchApp {
     this.animFrameId = requestAnimationFrame(render);
   }
 
+  formatDuration(totalSeconds, forceHours = false) {
+    const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? Math.floor(totalSeconds) : 0;
+    const hrs = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = safe % 60;
+    if (hrs > 0 || forceHours) {
+      return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+    }
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
   updateScrubber() {
     if (this.isLiveCamera) {
       document.getElementById("video-scrubber").value = 100;
-      const curSec = Math.floor(this.currentTime);
-      const curMin = Math.floor(curSec / 60);
-      const curRem = curSec % 60;
-      document.getElementById("current-time-display").innerText =
-        `${String(curMin).padStart(2, "0")}:${String(curRem).padStart(2, "0")}`;
+      document.getElementById("current-time-display").innerText = this.formatDuration(this.currentTime);
       document.getElementById("duration-display").innerText = "LIVE";
       const now = new Date();
       document.getElementById("video-clock").innerText = now.toLocaleTimeString("en-IN", { hour12: false }) + " LIVE";
       return;
     }
 
-    const duration = (this.isCustomVideo && this.videoElem.duration) ? this.videoElem.duration : CAMERAS[this.currentCamId].duration;
-    const pct = (this.currentTime / duration) * 100;
+    const duration = (this.isCustomVideo && Number.isFinite(this.videoElem.duration) && this.videoElem.duration > 0)
+      ? this.videoElem.duration
+      : CAMERAS[this.currentCamId].duration;
+    const useHours = duration >= 3600;
+    const pct = duration > 0 ? (this.currentTime / duration) * 100 : 0;
     document.getElementById("video-scrubber").value = isNaN(pct) ? 0 : pct;
 
-    const curSec = Math.floor(this.currentTime);
-    const curMin = Math.floor(curSec / 60);
-    const curRem = curSec % 60;
-    document.getElementById("current-time-display").innerText = 
-      `${String(curMin).padStart(2,"0")}:${String(curRem).padStart(2,"0")}`;
+    document.getElementById("current-time-display").innerText = this.formatDuration(this.currentTime, useHours);
+    document.getElementById("duration-display").innerText = this.formatDuration(duration, useHours);
 
-    const clockSec = Math.floor(this.currentTime + 12);
-    document.getElementById("video-clock").innerText = 
-      `2026-11-27 14:15:${String(clockSec).padStart(2, "0")} IST`;
+    const clockTotalSec = (14 * 3600 + 15 * 60 + 12 + Math.floor(this.currentTime)) % 86400;
+    document.getElementById("video-clock").innerText = `2026-11-27 ${this.formatDuration(clockTotalSec, true)} IST`;
 
     const playhead = document.querySelector(".timeline-playhead");
     if (playhead) {
@@ -4110,7 +4122,7 @@ class CCTVVisionSearchApp {
   exportAuditLogCSV() {
     let csv = "IncidentID,CameraID,CameraName,PersonID,PersonName,Department,ConfidenceScore,Timestamp,Status\n";
     this.filteredSightings.forEach(s => {
-      csv += `"${s.id}","${s.camId}","${s.camName}","${s.personId}","${s.name}","${s.dept}","${(s.confidence*100).toFixed(1)}%","${s.formattedTime}","${s.isAuthorized ? "AUTHORIZED" : "REVIEW_REQUIRED"}"\n`;
+      csv += `"${s.id}","${s.camId}","${s.camName}","${s.personId}","${s.name}","${s.dept}","${(s.confidence * 100).toFixed(1)}%","${s.formattedTime}","${s.isAuthorized ? "AUTHORIZED" : "REVIEW_REQUIRED"}"\n`;
     });
 
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
