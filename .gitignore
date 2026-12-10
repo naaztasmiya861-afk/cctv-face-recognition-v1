@@ -20,3 +20,4 @@ ai-service/models/*
 .env.backup
 database/gallery.json
 database/gallery.json
+database/gallery.json
