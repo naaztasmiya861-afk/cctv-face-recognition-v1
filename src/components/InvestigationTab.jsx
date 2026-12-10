@@ -14,7 +14,7 @@ export default function InvestigationTab() {
               <option value="auto">⚡ Auto-Scan All Enrolled</option>
             </select>
           </div>
-          <input type="file" id="direct-clip-input" accept="video/mp4,video/webm" style={{ display: "none" }} />
+          <input type="file" id="direct-clip-input" accept="video/mp4,video/webm,video/quicktime,video/*" multiple style={{ display: "none" }} />
           <button type="button" id="btn-upload-direct-clip" className="btn btn-primary">
             Insert video clip
           </button>
@@ -70,7 +70,7 @@ export default function InvestigationTab() {
           {/* Scrubber Bar */}
           <div className="scrubber-bar">
             <button type="button" id="btn-toggle-play" className="btn btn-secondary btn-sm">
-              Pause
+              Play
             </button>
             <button type="button" id="btn-reset-video" className="btn btn-secondary btn-sm" title="Restart clip">
               Restart
@@ -79,6 +79,61 @@ export default function InvestigationTab() {
             <span className="scrubber-time-readout">
               <span id="current-time-display">00:00</span> / <span id="duration-display">00:45</span>
             </span>
+          </div>
+
+          {/* Historical Video Search Panel */}
+          <div className="hist-search-panel" id="hist-search-panel">
+            <div className="hist-search-header">
+              <h4>Search entire video</h4>
+              <span className="hist-status-pill" id="hist-search-status-pill">
+                Ready
+              </span>
+            </div>
+
+            <div className="hist-clip-queue-row" id="hist-clip-queue-row" style={{ display: "none" }} />
+
+            <div className="hist-search-controls">
+              <select
+                id="hist-scan-interval"
+                className="select-input hist-interval-select"
+                defaultValue="1"
+                aria-label="Scan sampling interval"
+              >
+                <option value="0.5">Thorough: every 0.5 s</option>
+                <option value="1">Balanced: every 1 s</option>
+                <option value="2">Fast: every 2 s</option>
+                <option value="5">Quick: every 5 s</option>
+              </select>
+
+              <div className="hist-action-buttons">
+                <button type="button" id="btn-hist-search" className="btn btn-primary btn-sm">
+                  Search video
+                </button>
+                <button type="button" id="btn-hist-pause" className="btn btn-secondary btn-sm" disabled>
+                  Pause
+                </button>
+                <button type="button" id="btn-hist-resume" className="btn btn-secondary btn-sm" disabled>
+                  Resume
+                </button>
+                <button type="button" id="btn-hist-cancel" className="btn btn-secondary btn-sm" disabled>
+                  Cancel
+                </button>
+              </div>
+            </div>
+
+            <div className="hist-progress-row" id="hist-progress-row" style={{ display: "none" }}>
+              <div className="hist-progress-track">
+                <div className="hist-progress-fill" id="hist-progress-fill" />
+              </div>
+              <span className="hist-progress-text" id="hist-progress-text">
+                0% | 00:00 / 00:00 | —
+              </span>
+            </div>
+
+            <div className="hist-results-section" id="hist-results-section" style={{ display: "none" }}>
+              <div className="hist-results-summary" id="hist-results-summary" />
+              <div className="hist-results-list" id="hist-results-list" />
+            </div>
           </div>
         </div>
 

@@ -1187,6 +1187,15 @@ class NeuralFaceEngine {
       if (!targetDesc || targetDist === Infinity) {
         return { isFound: false, matchedPerson: null, targetPerson, distance: 1.0 };
       }
+      if (targetPerson.isAdHoc) {
+        const isFound = qualityOk && targetDist <= matchThreshold;
+        return {
+          isFound,
+          matchedPerson: isFound ? targetPerson : null,
+          targetPerson,
+          distance: targetDist
+        };
+      }
       const isClosest = best && best.person.id === targetPerson.id;
       const minStrictMargin = Math.min(0.04, this.MARGIN_THRESHOLD);
       const strictMarginOk = !second || (second.dist - targetDist >= minStrictMargin);
@@ -1240,6 +1249,18 @@ class CCTVVisionSearchApp {
     this.confirmedClipMatch = null;
     this.pendingClipHit = null;
     this.liveMatchHold = null;
+    this.uploadedClips = [];
+    this.activeUploadedClipIndex = -1;
+    this.adHocSearchTarget = null;
+    this.histSearch = {
+      status: "idle",
+      runId: 0,
+      results: [],
+      resumeResolver: null,
+      pausedAtMs: 0,
+      totalPausedMs: 0,
+      activeScanVideo: null
+    };
     this.liveLiveness = {
       targetKey: null,
       openedSeen: false,
@@ -1476,6 +1497,7 @@ class CCTVVisionSearchApp {
           await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
         } catch (err) { }
         this.authenticatedOfficer = null;
+        this.cancelHistoricalSearch(true);
         this.stopLiveCamera(false);
         if (this.isCustomVideo && this.videoElem) {
           this.videoElem.pause();
@@ -1851,6 +1873,10 @@ class CCTVVisionSearchApp {
     this.renderCommandDashboard();
   }
 
+  getSearchGallery() {
+    return this.adHocSearchTarget ? [...this.gallery, this.adHocSearchTarget] : this.gallery;
+  }
+
   updateTargetSelector() {
     const targetSelects = [
       document.getElementById("match-target-selector"),
@@ -1864,6 +1890,13 @@ class CCTVVisionSearchApp {
       targetSelect.innerHTML = `
         <option value="auto">-- Select Target Person --</option>
       `;
+
+      if (this.adHocSearchTarget) {
+        const adHocOpt = document.createElement("option");
+        adHocOpt.value = this.adHocSearchTarget.id;
+        adHocOpt.innerText = `Photo: ${this.adHocSearchTarget.name}`;
+        targetSelect.appendChild(adHocOpt);
+      }
 
       this.gallery.forEach(p => {
         const opt = document.createElement("option");
@@ -1886,6 +1919,8 @@ class CCTVVisionSearchApp {
     this.confirmedClipMatch = null;
     this.pendingClipHit = null;
     this.liveMatchHold = null;
+    this.adHocSearchTarget = null;
+    this.syncAdHocTargetUI();
     this.resetLiveLiveness();
     ["match-target-selector", "clip-bar-target-select", "live-target-selector"].forEach(id => {
       const el = document.getElementById(id);
@@ -2073,6 +2108,7 @@ class CCTVVisionSearchApp {
     // Camera Selector
     const camSelect = document.getElementById("cam-selector");
     camSelect.addEventListener("change", (e) => {
+      this.cancelHistoricalSearch(true);
       this.stopLiveCamera();
       this.isCustomVideo = false;
       this.customVideoDetections = [];
@@ -2081,8 +2117,14 @@ class CCTVVisionSearchApp {
       this.pendingClipHit = null;
       this.currentCamId = e.target.value;
       this.currentTime = 0;
+      this.videoElem.pause();
+      this.isPlaying = false;
+      const playToggle = document.getElementById("btn-toggle-play");
+      if (playToggle) playToggle.innerText = "Play";
       document.getElementById("current-cam-badge").innerText = CAMERAS[this.currentCamId].name;
       document.getElementById("current-mode-label").innerText = "HISTORICAL CCTV ARCHIVE";
+      this.renderHistClipQueue();
+      this.syncHistSearchControls();
       this.renderTimelineTracks();
     });
 
@@ -2100,18 +2142,14 @@ class CCTVVisionSearchApp {
       if (targetSelect && targetSelect.value !== val) targetSelect.value = val;
       if (clipBarSelect && clipBarSelect.value !== val) clipBarSelect.value = val;
       if (liveTargetSelect && liveTargetSelect.value !== val) liveTargetSelect.value = val;
-      const person = this.gallery.find(p => p.id === val);
-      if (person) {
+      const person = this.getSearchGallery().find(p => p.id === val);
+      if (person && !person.isAdHoc) {
         this.photoMatcher.ensureProfileVector(person);
       }
       this.renderGalleryCards();
       this.syncLiveCameraStandbyUI();
 
       if (this.isCustomVideo && val && val !== "auto" && val !== "unknown") {
-        this.isPlaying = true;
-        const playBtn = document.getElementById("btn-toggle-play");
-        if (playBtn) playBtn.innerText = "Pause";
-        this.videoElem.play().catch(() => { });
         this.startVideoScanLoop();
       }
     };
@@ -2167,12 +2205,14 @@ class CCTVVisionSearchApp {
     });
 
     directClipInput.addEventListener("change", (e) => {
-      if (e.target.files && e.target.files[0]) {
-        const file = e.target.files[0];
+      if (e.target.files && e.target.files.length > 0) {
+        const files = Array.from(e.target.files);
         e.target.value = "";
-        this.loadCustomVideoClip(file);
+        this.loadCustomVideoBatch(files);
       }
     });
+
+    this.initHistoricalSearchUI();
 
     // Live Laptop Camera (Webcam) Toggle Button
     const liveCamBtn = document.getElementById("btn-live-camera");
@@ -2280,19 +2320,73 @@ class CCTVVisionSearchApp {
   }
 
   // --- 6. Custom Video Clip Loader & Real-Time Identity Check ---
-  async loadCustomVideoClip(file) {
+  async loadCustomVideoBatch(files) {
+    if (!files || files.length === 0) return;
+    this.cancelHistoricalSearch(true);
+
+    // Revoke previously loaded batch object URLs
+    if (Array.isArray(this.uploadedClips)) {
+      this.uploadedClips.forEach(c => {
+        if (c && c.url) {
+          try { URL.revokeObjectURL(c.url); } catch { }
+        }
+      });
+    }
+    if (this.customVideoObjectUrl) {
+      try { URL.revokeObjectURL(this.customVideoObjectUrl); } catch { }
+      this.customVideoObjectUrl = null;
+    }
+
+    this.uploadedClips = files.map((file, idx) => ({
+      id: `clip_${Date.now()}_${idx}`,
+      name: file.name || `video_${idx + 1}.mp4`,
+      file,
+      url: URL.createObjectURL(file),
+      duration: 0
+    }));
+    this.activeUploadedClipIndex = 0;
+    this.renderHistClipQueue();
+    this.syncHistSearchControls();
+
+    // Clear previous search results on new video upload
+    this.histSearch.results = [];
+    this.renderHistResults();
+    const progRow = document.getElementById("hist-progress-row");
+    if (progRow) progRow.style.display = "none";
+    this.setHistStatusPill(this.uploadedClips.length > 1 ? `${this.uploadedClips.length} videos ready` : "Video ready", "");
+
+    await this.activateUploadedClip(0);
+  }
+
+  async activateUploadedClip(index) {
+    const clip = this.uploadedClips[index];
+    if (!clip) return;
+    this.activeUploadedClipIndex = index;
+    this.renderHistClipQueue();
+    await this.loadCustomVideoClip(clip);
+  }
+
+  async loadCustomVideoClip(fileOrClip) {
     this.stopLiveCamera(false);
     if (this.cameraScanTimer) {
       clearTimeout(this.cameraScanTimer);
       this.cameraScanTimer = null;
     }
     this.cameraScanBusy = false;
-    if (this.customVideoObjectUrl) {
-      URL.revokeObjectURL(this.customVideoObjectUrl);
-      this.customVideoObjectUrl = null;
+
+    const isClipObj = fileOrClip && typeof fileOrClip === "object" && fileOrClip.url && fileOrClip.file;
+    const file = isClipObj ? fileOrClip.file : fileOrClip;
+    let url = isClipObj ? fileOrClip.url : null;
+
+    if (!isClipObj) {
+      if (this.customVideoObjectUrl) {
+        try { URL.revokeObjectURL(this.customVideoObjectUrl); } catch { }
+        this.customVideoObjectUrl = null;
+      }
+      url = URL.createObjectURL(file);
+      this.customVideoObjectUrl = url;
     }
-    const url = URL.createObjectURL(file);
-    this.customVideoObjectUrl = url;
+
     this.videoElem.srcObject = null;
     this.videoElem.src = url;
     this.isCustomVideo = true;
@@ -2322,18 +2416,14 @@ class CCTVVisionSearchApp {
     document.getElementById("current-mode-label").innerText = `ANALYZING USER CLIP: ${file.name.slice(0, 20)}`;
     document.getElementById("insp-cam-source").innerText = file.name.slice(0, 24);
 
-    if (hasTarget) {
-      this.videoElem.play().catch(e => console.log("Autoplay waiting for user gesture:", e));
-      this.isPlaying = true;
-      if (playBtn) playBtn.innerText = "Pause";
-    } else {
-      this.videoElem.pause();
-      this.isPlaying = false;
-      if (playBtn) playBtn.innerText = "Play";
-    }
+    // Video stays paused until the user clicks Play
+    this.videoElem.pause();
+    this.isPlaying = false;
+    if (playBtn) playBtn.innerText = "Play";
 
     this.videoElem.onloadedmetadata = () => {
       const dur = Number.isFinite(this.videoElem.duration) ? this.videoElem.duration : 0;
+      if (isClipObj) fileOrClip.duration = dur;
       document.getElementById("duration-display").innerText = this.formatDuration(dur);
       this.currentTime = this.videoElem.currentTime || 0;
       this.updateScrubber();
@@ -2349,8 +2439,8 @@ class CCTVVisionSearchApp {
 
     await this.neuralEngine.ensureLoaded();
     if (hasTarget) {
-      const targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget);
-      if (targetPerson) {
+      const targetPerson = this.getSearchGallery().find(p => p.id === this.selectedMatchTarget);
+      if (targetPerson && !targetPerson.isAdHoc) {
         await this.neuralEngine.ensurePersonDescriptor(targetPerson);
       }
     }
@@ -2358,6 +2448,778 @@ class CCTVVisionSearchApp {
     this.neuralEngine.prewarmGallery(this.gallery).catch(() => { });
     if (this.isCustomVideo && this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
       this.startVideoScanLoop();
+    }
+  }
+
+  // --- 6A. Historical Full-Video Search (Step 2) ---
+  initHistoricalSearchUI() {
+    const uploadPhotoBtn = document.getElementById("btn-hist-upload-photo");
+    const photoInput = document.getElementById("hist-target-photo-input");
+    const clearPhotoBtn = document.getElementById("btn-hist-clear-photo");
+    const searchBtn = document.getElementById("btn-hist-search");
+    const pauseBtn = document.getElementById("btn-hist-pause");
+    const resumeBtn = document.getElementById("btn-hist-resume");
+    const cancelBtn = document.getElementById("btn-hist-cancel");
+
+    if (uploadPhotoBtn && photoInput) {
+      uploadPhotoBtn.addEventListener("click", () => photoInput.click());
+      photoInput.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) {
+          const file = e.target.files[0];
+          e.target.value = "";
+          this.handleHistoricalTargetPhotoUpload(file);
+        }
+      });
+    }
+
+    if (clearPhotoBtn) {
+      clearPhotoBtn.addEventListener("click", () => this.clearAdHocSearchTarget(true));
+    }
+
+    if (searchBtn) {
+      searchBtn.addEventListener("click", () => this.startHistoricalSearch());
+    }
+    if (pauseBtn) {
+      pauseBtn.addEventListener("click", () => this.pauseHistoricalSearch());
+    }
+    if (resumeBtn) {
+      resumeBtn.addEventListener("click", () => this.resumeHistoricalSearch());
+    }
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => this.cancelHistoricalSearch(false));
+    }
+
+    this.syncAdHocTargetUI();
+    this.syncHistSearchControls();
+  }
+
+  renderHistClipQueue() {
+    const queueRow = document.getElementById("hist-clip-queue-row");
+    if (!queueRow) return;
+    if (!this.isCustomVideo || !Array.isArray(this.uploadedClips) || this.uploadedClips.length <= 1) {
+      queueRow.style.display = "none";
+      queueRow.innerHTML = "";
+      return;
+    }
+
+    queueRow.style.display = "flex";
+    queueRow.innerHTML = "";
+    this.uploadedClips.forEach((clip, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `hist-clip-pill ${idx === this.activeUploadedClipIndex ? "active" : ""}`;
+      btn.title = clip.name;
+      const shortName = clip.name.length > 22 ? `${clip.name.slice(0, 19)}...` : clip.name;
+      btn.innerText = `${idx + 1}. ${shortName}`;
+      btn.addEventListener("click", () => {
+        if (this.histSearch.status === "running" || this.histSearch.status === "paused") return;
+        this.activateUploadedClip(idx);
+      });
+      queueRow.appendChild(btn);
+    });
+  }
+
+  setHistStatusPill(text, tone = "") {
+    const pill = document.getElementById("hist-search-status-pill");
+    if (!pill) return;
+    pill.innerText = text;
+    pill.className = tone ? `hist-status-pill ${tone}` : "hist-status-pill";
+  }
+
+  syncAdHocTargetUI() {
+    const chip = document.getElementById("hist-adhoc-chip");
+    const thumb = document.getElementById("hist-adhoc-thumb");
+    const nameEl = document.getElementById("hist-adhoc-name");
+    if (!chip) return;
+
+    if (this.adHocSearchTarget) {
+      chip.style.display = "inline-flex";
+      if (thumb) thumb.src = this.adHocSearchTarget.photo;
+      if (nameEl) nameEl.innerText = this.adHocSearchTarget.name;
+    } else {
+      chip.style.display = "none";
+      if (thumb) thumb.removeAttribute("src");
+    }
+  }
+
+  clearAdHocSearchTarget(refreshTarget = true) {
+    if (this.adHocSearchTarget) {
+      const oldKey = this.neuralEngine.getPersonCacheKey(this.adHocSearchTarget);
+      if (oldKey) this.neuralEngine.descriptorCache.delete(oldKey);
+    }
+    this.adHocSearchTarget = null;
+    this.syncAdHocTargetUI();
+    if (refreshTarget && this.selectedMatchTarget === "__ADHOC_TARGET__") {
+      this.selectedMatchTarget = "auto";
+    }
+    this.updateTargetSelector();
+    this.syncLiveCameraStandbyUI();
+    if (this.histSearch.status !== "running" && this.histSearch.status !== "paused") {
+      this.setHistStatusPill("Ready", "");
+    }
+  }
+
+  async handleHistoricalTargetPhotoUpload(file) {
+    if (!file) return;
+    this.setHistStatusPill("Reading target photo...", "running");
+
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => resolve(ev.target.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = dataUrl;
+      });
+
+      const det = await this.neuralEngine.extractDescriptorFromSource(img);
+      if (!det || !det.descriptor) {
+        this.setHistStatusPill("No clear face found in photo", "error");
+        return;
+      }
+
+      if (this.adHocSearchTarget) {
+        const oldKey = this.neuralEngine.getPersonCacheKey(this.adHocSearchTarget);
+        if (oldKey) this.neuralEngine.descriptorCache.delete(oldKey);
+      }
+
+      const rawName = (file.name || "Uploaded Photo").replace(/\.[^.]+$/, "");
+      const cleanName = rawName.slice(0, 28) || "Uploaded Photo";
+      this.adHocSearchTarget = {
+        id: "__ADHOC_TARGET__",
+        name: cleanName,
+        badge: "PHOTO",
+        dept: "Uploaded Photo Query",
+        clearance: "Unenrolled Target",
+        photo: dataUrl,
+        vector: Array.from(det.descriptor),
+        vectorModel: "arcface_w600k_mbf_v1",
+        isAdHoc: true
+      };
+
+      this.selectedMatchTarget = "__ADHOC_TARGET__";
+      this.confirmedClipMatch = null;
+      this.pendingClipHit = null;
+      this.updateTargetSelector();
+      this.syncAdHocTargetUI();
+      this.renderGalleryCards();
+      this.syncLiveCameraStandbyUI();
+      this.setHistStatusPill(`Target photo ready: ${cleanName}`, "done");
+
+      if (this.isCustomVideo && this.neuralEngine.isReady) {
+        this.lastScannedCustomTime = -1;
+        this.startVideoScanLoop();
+      }
+    } catch (err) {
+      console.warn("Target photo processing failed:", err);
+      this.setHistStatusPill("Could not read uploaded photo", "error");
+    }
+  }
+
+  syncHistSearchControls() {
+    const searchBtn = document.getElementById("btn-hist-search");
+    const pauseBtn = document.getElementById("btn-hist-pause");
+    const resumeBtn = document.getElementById("btn-hist-resume");
+    const cancelBtn = document.getElementById("btn-hist-cancel");
+    const intervalSel = document.getElementById("hist-scan-interval");
+    const uploadPhotoBtn = document.getElementById("btn-hist-upload-photo");
+
+    const st = this.histSearch.status;
+    const isRunning = st === "running";
+    const isPaused = st === "paused";
+    const isBusy = isRunning || isPaused;
+    const clipCount = (this.isCustomVideo && Array.isArray(this.uploadedClips)) ? this.uploadedClips.length : 0;
+
+    if (searchBtn) {
+      searchBtn.disabled = isBusy;
+      searchBtn.innerText = clipCount > 1 ? `Search ${clipCount} videos` : "Search video";
+    }
+    if (pauseBtn) pauseBtn.disabled = !isRunning;
+    if (resumeBtn) resumeBtn.disabled = !isPaused;
+    if (cancelBtn) cancelBtn.disabled = !isBusy;
+    if (intervalSel) intervalSel.disabled = isBusy;
+    if (uploadPhotoBtn) uploadPhotoBtn.disabled = isBusy;
+  }
+
+  formatEtaRemaining(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "Estimating...";
+    const safe = Math.max(1, Math.round(seconds));
+    const hrs = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = safe % 60;
+    if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, "0")}m left`;
+    if (mins > 0) return `${mins}m ${String(secs).padStart(2, "0")}s left`;
+    return `${secs}s left`;
+  }
+
+  updateHistProgressUI(pct, scannedSec, totalSec, suffixText) {
+    const row = document.getElementById("hist-progress-row");
+    const fill = document.getElementById("hist-progress-fill");
+    const textEl = document.getElementById("hist-progress-text");
+    if (!row || !fill || !textEl) return;
+
+    row.style.display = "flex";
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    fill.style.width = `${clamped}%`;
+    const useHours = totalSec >= 3600;
+    const leftStr = this.formatDuration(scannedSec, useHours);
+    const rightStr = this.formatDuration(totalSec, useHours);
+    textEl.innerText = `${clamped}% | ${leftStr} / ${rightStr} | ${suffixText}`;
+  }
+
+  async waitHistPauseOrCancel(runId) {
+    if (runId !== this.histSearch.runId || this.histSearch.status === "cancelled") {
+      return false;
+    }
+    if (this.histSearch.status === "paused") {
+      await new Promise(resolve => {
+        this.histSearch.resumeResolver = resolve;
+      });
+    }
+    return runId === this.histSearch.runId && this.histSearch.status === "running";
+  }
+
+  pauseHistoricalSearch() {
+    if (this.histSearch.status !== "running") return;
+    this.histSearch.status = "paused";
+    this.histSearch.pausedAtMs = performance.now();
+    this.setHistStatusPill("Paused", "paused");
+    this.syncHistSearchControls();
+  }
+
+  resumeHistoricalSearch() {
+    if (this.histSearch.status !== "paused") return;
+    if (this.histSearch.pausedAtMs > 0) {
+      this.histSearch.totalPausedMs += Math.max(0, performance.now() - this.histSearch.pausedAtMs);
+      this.histSearch.pausedAtMs = 0;
+    }
+    this.histSearch.status = "running";
+    this.setHistStatusPill("Searching...", "running");
+    this.syncHistSearchControls();
+    if (typeof this.histSearch.resumeResolver === "function") {
+      const resolve = this.histSearch.resumeResolver;
+      this.histSearch.resumeResolver = null;
+      resolve();
+    }
+  }
+
+  cancelHistoricalSearch(silent = false) {
+    const wasBusy = this.histSearch.status === "running" || this.histSearch.status === "paused";
+    this.histSearch.runId += 1;
+    this.histSearch.status = "cancelled";
+    if (this.histSearch.activeScanVideo) {
+      try {
+        this.histSearch.activeScanVideo.pause();
+        this.histSearch.activeScanVideo.removeAttribute("src");
+        this.histSearch.activeScanVideo.load();
+      } catch { }
+      this.histSearch.activeScanVideo = null;
+    }
+    if (typeof this.histSearch.resumeResolver === "function") {
+      const resolve = this.histSearch.resumeResolver;
+      this.histSearch.resumeResolver = null;
+      resolve();
+    }
+    this.histSearch.pausedAtMs = 0;
+    if (!silent && wasBusy) {
+      this.setHistStatusPill("Cancelled", "error");
+      const summaryEl = document.getElementById("hist-results-summary");
+      const sectionEl = document.getElementById("hist-results-section");
+      if (sectionEl) sectionEl.style.display = "flex";
+      if (summaryEl) {
+        const count = this.histSearch.results.length;
+        summaryEl.innerText = `Search cancelled (${count} sighting window${count === 1 ? "" : "s"} found before stop)`;
+      }
+    }
+    this.syncHistSearchControls();
+  }
+
+  probeVideoDuration(url) {
+    return new Promise((resolve) => {
+      const v = document.createElement("video");
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = "metadata";
+      let settled = false;
+      const done = (dur) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        v.onloadedmetadata = null;
+        v.onerror = null;
+        v.removeAttribute("src");
+        v.load();
+        resolve(Number.isFinite(dur) && dur > 0 ? dur : 0);
+      };
+      const timer = setTimeout(() => done(0), 6000);
+      v.onloadedmetadata = () => done(v.duration);
+      v.onerror = () => done(0);
+      v.src = url;
+    });
+  }
+
+  seekVideoToTime(videoEl, targetSec, timeoutMs = 4500) {
+    return new Promise((resolve) => {
+      if (!videoEl) {
+        resolve(false);
+        return;
+      }
+      const clamped = Math.max(0, targetSec);
+      if (Math.abs((videoEl.currentTime || 0) - clamped) < 0.02 && videoEl.readyState >= 2) {
+        resolve(true);
+        return;
+      }
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        videoEl.removeEventListener("seeked", onSeeked);
+        videoEl.removeEventListener("error", onErr);
+        resolve(ok);
+      };
+      const onSeeked = () => done(true);
+      const onErr = () => done(false);
+      const timer = setTimeout(() => done(videoEl.readyState >= 2), timeoutMs);
+      videoEl.addEventListener("seeked", onSeeked, { once: true });
+      videoEl.addEventListener("error", onErr, { once: true });
+      videoEl.currentTime = clamped;
+    });
+  }
+
+  captureFaceThumbFromVideo(videoEl, normBox) {
+    if (!videoEl || !normBox || videoEl.readyState < 2) return "";
+    try {
+      const vw = videoEl.videoWidth || 640;
+      const vh = videoEl.videoHeight || 480;
+      const padW = normBox.width * 0.22;
+      const padH = normBox.height * 0.22;
+      const sx = Math.max(0, (normBox.x - padW) * vw);
+      const sy = Math.max(0, (normBox.y - padH) * vh);
+      const sw = Math.min(vw - sx, (normBox.width + padW * 2) * vw);
+      const sh = Math.min(vh - sy, (normBox.height + padH * 2) * vh);
+      if (sw <= 4 || sh <= 4) return "";
+      const cvs = document.createElement("canvas");
+      cvs.width = 96;
+      cvs.height = 96;
+      cvs.getContext("2d").drawImage(videoEl, sx, sy, sw, sh, 0, 0, 96, 96);
+      return cvs.toDataURL("image/jpeg", 0.86);
+    } catch {
+      return "";
+    }
+  }
+
+  recordHistoricalMatchHit({ clipIndex, clipName, clipDuration, camId, timeSec, person, simPct, dist, thumbnail, intervalSec }) {
+    const mergeGap = Math.max(2.5, intervalSec * 2.1);
+    const list = this.histSearch.results;
+    const personId = person ? person.id : "TARGET";
+    const last = list.length > 0 ? list[list.length - 1] : null;
+
+    if (
+      last &&
+      last.clipIndex === clipIndex &&
+      last.camId === camId &&
+      last.personId === personId &&
+      timeSec >= last.endTime &&
+      timeSec - last.endTime <= mergeGap
+    ) {
+      last.endTime = timeSec;
+      last.hitCount += 1;
+      if (simPct > last.bestSimilarity || (simPct === last.bestSimilarity && dist < last.bestDist)) {
+        last.bestSimilarity = simPct;
+        last.bestDist = dist;
+        last.bestTime = timeSec;
+        if (thumbnail) last.thumbnail = thumbnail;
+      }
+    } else {
+      list.push({
+        id: `hist_${clipIndex}_${personId}_${Math.round(timeSec * 100)}_${list.length}`,
+        clipIndex,
+        clipName,
+        clipDuration,
+        camId: camId || null,
+        personId,
+        personName: person ? person.name : "Target",
+        startTime: timeSec,
+        endTime: timeSec,
+        bestTime: timeSec,
+        bestSimilarity: simPct,
+        bestDist: dist,
+        thumbnail: thumbnail || (person ? person.photo : ""),
+        hitCount: 1
+      });
+    }
+    this.renderHistResults();
+  }
+
+  renderHistResults() {
+    const section = document.getElementById("hist-results-section");
+    const summary = document.getElementById("hist-results-summary");
+    const listEl = document.getElementById("hist-results-list");
+    if (!section || !listEl) return;
+
+    const results = this.histSearch.results || [];
+    const st = this.histSearch.status;
+
+    if (st === "idle" && results.length === 0) {
+      section.style.display = "none";
+      return;
+    }
+
+    section.style.display = "flex";
+    if (summary) {
+      if (st === "running" || st === "paused") {
+        summary.innerText = `${results.length} sighting window${results.length === 1 ? "" : "s"} found so far`;
+      } else if (st === "completed") {
+        summary.innerText = results.length > 0
+          ? `${results.length} sighting window${results.length === 1 ? "" : "s"} found`
+          : "No matching sightings found in video";
+      }
+    }
+
+    listEl.innerHTML = "";
+    results.forEach((seg) => {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "hist-result-card";
+
+      const useHours = (seg.clipDuration || 0) >= 3600;
+      const startLabel = this.formatDuration(seg.startTime, useHours);
+      const endLabel = this.formatDuration(seg.endTime, useHours);
+      const rangeText = Math.abs(seg.endTime - seg.startTime) >= 0.4 ? `${startLabel} - ${endLabel}` : startLabel;
+      const isStrong = seg.bestDist <= this.neuralEngine.STRICT_THRESHOLD || seg.bestSimilarity >= 65;
+      const tierLabel = isStrong ? "Strong" : "Possible";
+      const tierClass = isStrong ? "strong" : "possible";
+
+      const img = document.createElement("img");
+      img.className = "hist-result-thumb";
+      img.alt = seg.personName || "Detected face";
+      if (seg.thumbnail) img.src = seg.thumbnail;
+
+      const body = document.createElement("div");
+      body.className = "hist-result-body";
+
+      const topRow = document.createElement("div");
+      topRow.className = "hist-result-top";
+      const timeSpan = document.createElement("span");
+      timeSpan.className = "hist-result-time";
+      timeSpan.innerText = rangeText;
+      const badge = document.createElement("span");
+      badge.className = `hist-tier-badge ${tierClass}`;
+      badge.innerText = tierLabel;
+      topRow.appendChild(timeSpan);
+      topRow.appendChild(badge);
+
+      const meta = document.createElement("div");
+      meta.className = "hist-result-meta";
+      const multiClipPrefix = (this.uploadedClips && this.uploadedClips.length > 1 && seg.clipName)
+        ? `${seg.clipName.slice(0, 20)} | `
+        : "";
+      const namePrefix = this.selectedMatchTarget === "auto" ? `${seg.personName} | ` : "";
+      meta.innerText = `${multiClipPrefix}${namePrefix}Best match ${seg.bestSimilarity}% | click to jump`;
+
+      body.appendChild(topRow);
+      body.appendChild(meta);
+      card.appendChild(img);
+      card.appendChild(body);
+
+      card.addEventListener("click", () => this.jumpToHistoricalResult(seg));
+      listEl.appendChild(card);
+    });
+  }
+
+  async jumpToHistoricalResult(segment) {
+    if (!segment) return;
+
+    if (segment.clipIndex >= 0 && this.uploadedClips && this.uploadedClips[segment.clipIndex]) {
+      if (!this.isCustomVideo || this.activeUploadedClipIndex !== segment.clipIndex) {
+        await this.activateUploadedClip(segment.clipIndex);
+      }
+      this.videoElem.pause();
+      this.isPlaying = false;
+      const playBtn = document.getElementById("btn-toggle-play");
+      if (playBtn) playBtn.innerText = "Play";
+
+      this.confirmedClipMatch = null;
+      this.pendingClipHit = null;
+      this.lastScannedCustomTime = -1;
+      await this.seekVideoToTime(this.videoElem, segment.bestTime, 3000);
+      this.currentTime = this.videoElem.currentTime || segment.bestTime;
+      this.updateScrubber();
+      this.startVideoScanLoop();
+      return;
+    }
+
+    if (segment.camId && CAMERAS[segment.camId]) {
+      this.isCustomVideo = false;
+      this.currentCamId = segment.camId;
+      const camSelect = document.getElementById("cam-selector");
+      if (camSelect) camSelect.value = segment.camId;
+      document.getElementById("current-cam-badge").innerText = CAMERAS[segment.camId].name;
+      this.isPlaying = false;
+      const playBtn = document.getElementById("btn-toggle-play");
+      if (playBtn) playBtn.innerText = "Play";
+      this.currentTime = segment.bestTime;
+      this.updateScrubber();
+      const matchedPerson = this.gallery.find(p => p.id === segment.personId) || null;
+      this.updateIdentityInspector({
+        isAuthorized: true,
+        similarityPct: segment.bestSimilarity,
+        confidence: segment.bestSimilarity / 100,
+        person: matchedPerson,
+        distanceText: `Historical match @ ${this.formatDuration(segment.bestTime)}`
+      });
+    }
+  }
+
+  async startHistoricalSearch() {
+    if (this.histSearch.status === "running" || this.histSearch.status === "paused") return;
+
+    // Real searches only: need an uploaded video and a chosen person
+    const hasVideo = this.isCustomVideo && this.uploadedClips.length > 0;
+    const target = this.selectedMatchTarget;
+    if (!hasVideo || !target || target === "auto" || target === "unknown") {
+      this.histSearch.status = "idle";
+      this.histSearch.results = [];
+      this.renderHistResults();
+      const progRow = document.getElementById("hist-progress-row");
+      if (progRow) progRow.style.display = "none";
+      this.setHistStatusPill(hasVideo ? "Select a target person first" : "Upload a video first", "error");
+      return;
+    }
+
+    const runId = ++this.histSearch.runId;
+    this.histSearch.status = "running";
+    this.histSearch.results = [];
+    this.histSearch.pausedAtMs = 0;
+    this.histSearch.totalPausedMs = 0;
+    this.histSearch.resumeResolver = null;
+    this.renderHistResults();
+    this.syncHistSearchControls();
+    this.setHistStatusPill("Preparing search...", "running");
+
+    const intervalEl = document.getElementById("hist-scan-interval");
+    const intervalSec = Math.max(0.5, parseFloat(intervalEl ? intervalEl.value : "1") || 1);
+
+    try {
+      const effectiveTarget = this.selectedMatchTarget || "auto";
+      if (effectiveTarget === "unknown") {
+        this.histSearch.status = "idle";
+        this.setHistStatusPill("Select a person or upload a photo", "error");
+        this.syncHistSearchControls();
+        return;
+      }
+
+      if (!this.neuralEngine.isReady) {
+        const ok = await this.neuralEngine.ensureLoaded();
+        if (runId !== this.histSearch.runId || !ok) {
+          if (this.histSearch.status === "running") {
+            this.histSearch.status = "idle";
+            this.setHistStatusPill("AI engine failed to load", "error");
+            this.syncHistSearchControls();
+          }
+          return;
+        }
+      }
+
+      if (effectiveTarget === "__ADHOC_TARGET__") {
+        if (!this.adHocSearchTarget) {
+          this.histSearch.status = "idle";
+          this.setHistStatusPill("Upload a target photo first", "error");
+          this.syncHistSearchControls();
+          return;
+        }
+      } else if (effectiveTarget !== "auto") {
+        const person = this.gallery.find(p => p.id === effectiveTarget);
+        if (person) {
+          await this.neuralEngine.ensurePersonDescriptor(person);
+        }
+      } else {
+        await this.neuralEngine.prewarmGallery(this.gallery);
+      }
+
+      if (!(await this.waitHistPauseOrCancel(runId))) return;
+
+      const searchGallery = this.getSearchGallery();
+      const readyDescriptors = searchGallery.filter(p => this.neuralEngine.getCachedDescriptor(p));
+      if (readyDescriptors.length === 0) {
+        this.histSearch.status = "idle";
+        this.setHistStatusPill("No valid target face available", "error");
+        this.syncHistSearchControls();
+        return;
+      }
+
+      this.setHistStatusPill("Searching...", "running");
+      const searchStartMs = performance.now();
+
+      if (this.isCustomVideo && this.uploadedClips.length > 0) {
+        // Probe durations upfront so total duration & ETA include all queued videos
+        let totalDurationSec = 0;
+        let totalSteps = 0;
+        for (const clip of this.uploadedClips) {
+          if (!(await this.waitHistPauseOrCancel(runId))) return;
+          if (!clip.duration || clip.duration <= 0) {
+            clip.duration = await this.probeVideoDuration(clip.url);
+          }
+          const d = clip.duration > 0 ? clip.duration : 1;
+          totalDurationSec += d;
+          totalSteps += Math.max(1, Math.floor(d / intervalSec) + 1);
+        }
+
+        const state = {
+          runId,
+          intervalSec,
+          effectiveTarget,
+          searchGallery,
+          searchStartMs,
+          totalDurationSec,
+          totalSteps,
+          stepsDone: 0,
+          priorScannedSec: 0
+        };
+
+        for (let i = 0; i < this.uploadedClips.length; i++) {
+          if (!(await this.waitHistPauseOrCancel(runId))) return;
+          const clip = this.uploadedClips[i];
+          await this.scanUploadedClipFrames(clip, i, this.uploadedClips.length, state);
+          state.priorScannedSec += (clip.duration || 0);
+        }
+
+        if (runId !== this.histSearch.runId || this.histSearch.status === "cancelled") return;
+        const totalSecsTook = Math.max(1, Math.round((performance.now() - searchStartMs - this.histSearch.totalPausedMs) / 1000));
+        this.histSearch.status = "completed";
+        this.updateHistProgressUI(100, totalDurationSec, totalDurationSec, `Done in ${totalSecsTook}s`);
+        this.setHistStatusPill("Done", "done");
+        this.renderHistResults();
+        this.syncHistSearchControls();
+        return;
+      }
+    } catch (err) {
+      console.error("Historical search error:", err);
+      if (runId === this.histSearch.runId && this.histSearch.status !== "cancelled") {
+        this.histSearch.status = "idle";
+        this.setHistStatusPill("Search error", "error");
+        this.syncHistSearchControls();
+      }
+    }
+  }
+
+  async scanUploadedClipFrames(clip, clipIndex, totalClips, state) {
+    const scanVid = document.createElement("video");
+    scanVid.muted = true;
+    scanVid.playsInline = true;
+    scanVid.preload = "auto";
+    this.histSearch.activeScanVideo = scanVid;
+
+    try {
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(done, 8000);
+        scanVid.addEventListener("loadeddata", done, { once: true });
+        scanVid.addEventListener("error", done, { once: true });
+        scanVid.src = clip.url;
+        scanVid.load();
+      });
+
+      const dur = Number.isFinite(scanVid.duration) && scanVid.duration > 0
+        ? scanVid.duration
+        : (clip.duration || 1);
+      if (!clip.duration) clip.duration = dur;
+
+      const sampleTimes = [];
+      for (let t = 0; t < dur; t += state.intervalSec) {
+        sampleTimes.push(Math.min(t, Math.max(0, dur - 0.08)));
+      }
+      if (sampleTimes.length === 0 || (dur - sampleTimes[sampleTimes.length - 1]) > state.intervalSec * 0.45) {
+        sampleTimes.push(Math.max(0, dur - 0.08));
+      }
+
+      const scanOpts = {
+        minConfidence: 0.44,
+        retinaMinConf: 0.52,
+        minBoxSize: 18,
+        minVideoBoxPx: 18,
+        enhanceContrast: false,
+        validateTexture: true,
+        tiledScan: true,
+        forceTiled: false,
+        maxEmbeds: 10
+      };
+
+      for (let sIdx = 0; sIdx < sampleTimes.length; sIdx++) {
+        if (!(await this.waitHistPauseOrCancel(state.runId))) return;
+
+        const t = sampleTimes[sIdx];
+        await this.seekVideoToTime(scanVid, t, 4500);
+        if (!(await this.waitHistPauseOrCancel(state.runId))) return;
+
+        const dets = await this.neuralEngine.detectFacesFromVideo(scanVid, scanOpts);
+        if (!(await this.waitHistPauseOrCancel(state.runId))) return;
+
+        for (const det of dets) {
+          const evalRes = this.neuralEngine.evaluateFaceAgainstTarget(
+            det.descriptor,
+            state.searchGallery,
+            state.effectiveTarget,
+            this.neuralEngine.MATCH_THRESHOLD,
+            det.score !== undefined ? det.score : 1.0,
+            0.44
+          );
+
+          if (evalRes.isFound && evalRes.matchedPerson) {
+            const simPct = this.neuralEngine.computeSimilarityPercent(evalRes.distance);
+            const thumb = this.captureFaceThumbFromVideo(scanVid, det.normBox);
+            this.recordHistoricalMatchHit({
+              clipIndex,
+              clipName: clip.name,
+              clipDuration: dur,
+              camId: null,
+              timeSec: t,
+              person: evalRes.matchedPerson,
+              simPct,
+              dist: evalRes.distance,
+              thumbnail: thumb,
+              intervalSec: state.intervalSec
+            });
+          }
+        }
+
+        state.stepsDone += 1;
+        const scannedTotal = Math.min(state.totalDurationSec, state.priorScannedSec + t);
+        const pct = state.totalSteps > 0 ? (state.stepsDone / state.totalSteps) * 100 : (scannedTotal / Math.max(1, state.totalDurationSec)) * 100;
+        const activeElapsedMs = Math.max(1, performance.now() - state.searchStartMs - this.histSearch.totalPausedMs);
+        const avgStepMs = activeElapsedMs / Math.max(1, state.stepsDone);
+        const remainingSteps = Math.max(0, state.totalSteps - state.stepsDone);
+        const etaSec = (avgStepMs * remainingSteps) / 1000;
+        const clipPrefix = totalClips > 1 ? `Clip ${clipIndex + 1}/${totalClips} · ` : "";
+        const etaLabel = this.histSearch.status === "paused"
+          ? `${clipPrefix}Paused`
+          : `${clipPrefix}${state.stepsDone >= 2 ? this.formatEtaRemaining(etaSec) : "Estimating..."}`;
+
+        this.updateHistProgressUI(pct, scannedTotal, state.totalDurationSec, etaLabel);
+        await this.neuralEngine.yieldToUI();
+      }
+    } finally {
+      try {
+        scanVid.pause();
+        scanVid.removeAttribute("src");
+        scanVid.load();
+      } catch { }
+      if (this.histSearch.activeScanVideo === scanVid) {
+        this.histSearch.activeScanVideo = null;
+      }
     }
   }
 
@@ -3585,9 +4447,10 @@ class CCTVVisionSearchApp {
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(this.videoElem, drawX, drawY, drawW, drawH);
 
+    const activeGallery = this.getSearchGallery();
     let selectedTargetPerson = null;
     if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
-      selectedTargetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget) || null;
+      selectedTargetPerson = activeGallery.find(p => p.id === this.selectedMatchTarget) || null;
     }
 
     const activeDetections = (performance.now() - lastDetectionTime <= modeOpts.holdMs)
@@ -3600,7 +4463,7 @@ class CCTVVisionSearchApp {
     activeDetections.forEach(det => {
       const evalResult = this.neuralEngine.evaluateFaceAgainstTarget(
         det.descriptor,
-        this.gallery,
+        activeGallery,
         this.selectedMatchTarget,
         modeOpts.matchThreshold,
         det.score !== undefined ? det.score : 1.0,
@@ -4040,7 +4903,7 @@ class CCTVVisionSearchApp {
 
     let targetPerson = null;
     if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
-      targetPerson = this.gallery.find(p => p.id === this.selectedMatchTarget) || null;
+      targetPerson = this.getSearchGallery().find(p => p.id === this.selectedMatchTarget) || null;
     }
 
     document.getElementById("active-tracklet-counter").innerText = "TRACKLETS: 0";
