@@ -1414,18 +1414,28 @@ class CCTVVisionSearchApp {
     const signOutBtn = document.getElementById("btn-sign-out");
     const badgeElem = document.getElementById("officer-session-badge");
 
+    const hideLoader = () => {
+      const loader = document.getElementById("app-loader");
+      if (loader) loader.style.display = "none";
+    };
+
     const showApp = async (officer) => {
       const officerId = typeof officer === "string" ? officer : (officer?.id || "OFF-10482");
       this.authenticatedOfficer = typeof officer === "object" ? officer : { id: officerId };
       if (badgeElem) badgeElem.innerText = officerId;
       if (authScreen) authScreen.style.display = "none";
       if (appShell) appShell.style.display = "flex";
-      await this.bootstrapAuthenticatedData();
+      try {
+        await this.bootstrapAuthenticatedData();
+      } finally {
+        hideLoader();
+      }
     };
 
     const TAB_SESSION_KEY = "vs_tab_active";
 
     const showLogin = () => {
+      hideLoader();
       if (appShell) appShell.style.display = "none";
       if (authScreen) authScreen.style.display = "flex";
       if (errorBox) {

@@ -15,10 +15,21 @@ import { mountVisionSearchApp } from "@/lib/visionEngine";
 export default function HomePage() {
   useEffect(() => {
     mountVisionSearchApp();
+    // Safety net: never leave the spinner on screen if startup fails
+    const timer = setTimeout(() => {
+      const loader = document.getElementById("app-loader");
+      if (loader) loader.style.display = "none";
+    }, 15000);
+    return () => clearTimeout(timer);
   }, []);
 
   return (
     <>
+      <div id="app-loader" className="app-loader" role="status">
+        <div className="app-loader-spinner" />
+        <span>Loading...</span>
+      </div>
+
       <LoginScreen />
 
       <div id="app-shell" className="app-shell" style={{ display: "none" }}>

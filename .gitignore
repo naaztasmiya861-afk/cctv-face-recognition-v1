@@ -18,3 +18,5 @@ ai-service/**/__pycache__/
 ai-service/models/*
 !ai-service/models/.gitkeep
 .env.backup
+database/gallery.json
+database/gallery.json
