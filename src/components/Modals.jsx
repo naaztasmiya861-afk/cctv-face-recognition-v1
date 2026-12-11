@@ -30,9 +30,10 @@ export default function Modals() {
                 </div>
               </div>
               <div className="photo-input-group">
-                <label>Reference Portrait Photo:</label>
-                <input type="file" id="enroll-photo-file" accept="image/*" className="file-input-styled" />
-                <span className="subtext">Upload frontal ID photo (JPG/PNG). Used for 512-D ArcFace embedding.</span>
+                <label>Reference Photos (up to 5):</label>
+                <input type="file" id="enroll-photo-file" accept="image/*" multiple className="file-input-styled" />
+                <span className="subtext">Select several clear photos of the same person: front, slight left and right, different light.</span>
+                <span className="subtext" id="enroll-photo-count" />
               </div>
             </div>
 

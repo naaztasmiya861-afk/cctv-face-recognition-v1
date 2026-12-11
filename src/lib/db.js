@@ -44,6 +44,8 @@ async function initializeDatabase(db) {
     CREATE INDEX IF NOT EXISTS sightings_created_at_idx ON sightings (created_at DESC);
   `);
 
+  await db.query("ALTER TABLE personnel ADD COLUMN IF NOT EXISTS extra_photos JSONB");
+
   const people = await db.query("SELECT COUNT(*)::int AS count FROM personnel");
   if (people.rows[0].count === 0 && process.env.SKIP_LEGACY_GALLERY_IMPORT !== "1" && fs.existsSync(GALLERY_FILE)) {
     let gallery = [];
@@ -77,26 +79,29 @@ async function initializeDatabase(db) {
 export async function listPersonnel() {
   const { rows } = await (await getDb()).query("SELECT * FROM personnel ORDER BY created_at,id");
   return rows.map(r => ({ id:r.id,name:r.name,badge:r.badge,dept:r.dept,clearance:r.clearance,color:r.color,
-    initials:r.initials,photo:r.photo,vector:Array.isArray(r.vector)?r.vector:[] }));
+    initials:r.initials,photo:r.photo,vector:Array.isArray(r.vector)?r.vector:[],
+    extraPhotos:Array.isArray(r.extra_photos)?r.extra_photos:[] }));
 }
 
 export async function upsertPersonnel(input) {
   const client = await (await getDb()).connect();
-  const sql = `INSERT INTO personnel (id,name,badge,dept,clearance,color,initials,photo,vector)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT (id) DO UPDATE SET
+  const extra = p => Array.isArray(p.extraPhotos) ? JSON.stringify(p.extraPhotos) : null;
+  const sql = `INSERT INTO personnel (id,name,badge,dept,clearance,color,initials,photo,vector,extra_photos)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb) ON CONFLICT (id) DO UPDATE SET
     name=EXCLUDED.name,badge=EXCLUDED.badge,dept=EXCLUDED.dept,clearance=EXCLUDED.clearance,
-    color=EXCLUDED.color,initials=EXCLUDED.initials,photo=EXCLUDED.photo,vector=EXCLUDED.vector`;
+    color=EXCLUDED.color,initials=EXCLUDED.initials,photo=EXCLUDED.photo,vector=EXCLUDED.vector,
+    extra_photos=COALESCE(EXCLUDED.extra_photos,personnel.extra_photos)`;
   try {
     await client.query("BEGIN");
     if (Array.isArray(input)) {
       await client.query("DELETE FROM personnel");
       for (const p of input) if (p?.id) await client.query(sql, [String(p.id),p.name||"Unknown",p.badge||p.id,
         p.dept||"",p.clearance||"Level 1",p.color||"#3b82f6",p.initials||"",p.photo||"",
-        JSON.stringify(Array.isArray(p.vector)?p.vector:[])]);
+        JSON.stringify(Array.isArray(p.vector)?p.vector:[]),extra(p)]);
     } else if (input?.id) {
       const p=input;
       await client.query(sql,[String(p.id),p.name||"Unknown",p.badge||p.id,p.dept||"",p.clearance||"Level 1",
-        p.color||"#3b82f6",p.initials||"",p.photo||"",JSON.stringify(Array.isArray(p.vector)?p.vector:[])]);
+        p.color||"#3b82f6",p.initials||"",p.photo||"",JSON.stringify(Array.isArray(p.vector)?p.vector:[]),extra(p)]);
     }
     await client.query("COMMIT");
   } catch(e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }

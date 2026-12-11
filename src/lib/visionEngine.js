@@ -3,6 +3,7 @@
  * Working Prototype v1.2 Engine with Persistent Database API & Dynamic Input-to-Output Matching
  */
 
+
 // --- 1. Realistic Embedded Reference Photos for Enrolled Personnel ---
 const ENROLLED_PHOTOS = {
   "AUTH_001": `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
@@ -520,6 +521,51 @@ class NeuralFaceEngine {
     return null;
   }
 
+  getExtraPhotoKey(person, photo, index) {
+    return `${person.id || "id"}_extra_${index}_${photo.length}`;
+  }
+
+  // Face descriptors from every enrolled photo of this person
+  getCachedDescriptors(person) {
+    const list = [];
+    const main = this.getCachedDescriptor(person);
+    if (main) list.push(main);
+    (person?.extraPhotos || []).forEach((photo, i) => {
+      const extra = this.descriptorCache.get(this.getExtraPhotoKey(person, photo, i));
+      if (extra) list.push(extra);
+    });
+    return list;
+  }
+
+  async ensureExtraDescriptors(person) {
+    const photos = person?.extraPhotos || [];
+    if (!photos.length || !(await this.ensureLoaded())) return;
+    for (let i = 0; i < photos.length; i++) {
+      const key = this.getExtraPhotoKey(person, photos[i], i);
+      if (this.descriptorCache.has(key) || this.pendingKeys.has(key)) continue;
+      this.pendingKeys.add(key);
+      try {
+        const det = await this.extractDescriptorFromPhoto(photos[i]);
+        this.descriptorCache.set(key, det ? det.descriptor : null);
+      } catch (err) {
+        console.warn("Could not read an extra photo for", person.name, err);
+        this.descriptorCache.set(key, null);
+      } finally {
+        this.pendingKeys.delete(key);
+      }
+    }
+  }
+
+  async extractDescriptorFromPhoto(photo) {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = photo;
+    });
+    return this.extractDescriptorFromSource(img);
+  }
+
   cosineSimilarity(a, b) {
     if (!a || !b || a.length !== b.length || a.length === 0) return -1;
     let dot = 0;
@@ -809,6 +855,12 @@ class NeuralFaceEngine {
   }
 
   async ensurePersonDescriptor(person) {
+    const main = await this.ensureMainDescriptor(person);
+    await this.ensureExtraDescriptors(person);
+    return main;
+  }
+
+  async ensureMainDescriptor(person) {
     if (!person || !person.photo) return null;
     const key = this.getPersonCacheKey(person);
     if (this.descriptorCache.has(key)) {
@@ -1169,9 +1221,10 @@ class NeuralFaceEngine {
     let targetDist = Infinity;
 
     for (const person of gallery) {
-      const desc = this.getCachedDescriptor(person);
-      if (!desc) continue;
-      const dist = this.cosineDistance(descriptor, desc);
+      const descs = this.getCachedDescriptors(person);
+      if (!descs.length) continue;
+      // The closest of the person's photos counts
+      const dist = Math.min(...descs.map(d => this.cosineDistance(descriptor, d)));
       scores.push({ person, dist });
       if (targetPerson && person.id === targetPerson.id) {
         targetDist = dist;
@@ -1183,8 +1236,7 @@ class NeuralFaceEngine {
     const second = scores[1] || null;
 
     if (targetPerson) {
-      const targetDesc = this.getCachedDescriptor(targetPerson);
-      if (!targetDesc || targetDist === Infinity) {
+      if (targetDist === Infinity) {
         return { isFound: false, matchedPerson: null, targetPerson, distance: 1.0 };
       }
       if (targetPerson.isAdHoc) {
@@ -1226,6 +1278,28 @@ class NeuralFaceEngine {
 
     return { isFound: false, matchedPerson: null, targetPerson: null, distance: best ? best.dist : 1.0 };
   }
+}
+
+const MAX_ENROLL_PHOTOS = 5;
+const MAX_SEARCH_PEOPLE = 3;
+
+// Read a photo and shrink it (longest side 800 px) so several fit in the database
+function readPhotoResized(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
 }
 
 // Storage keys
@@ -1922,10 +1996,107 @@ class CCTVVisionSearchApp {
 
       targetSelect.value = this.selectedMatchTarget;
     });
+    this.renderPeopleChoices();
+  }
+
+  // People to search for: the ticked ones, otherwise the Target dropdown
+  getSearchTargetIds() {
+    const enrolled = id => this.gallery.some(p => p.id === id);
+    const ticked = [...(this.multiTargets || [])].filter(enrolled);
+    if (ticked.length) return ticked;
+    return enrolled(this.selectedMatchTarget) ? [this.selectedMatchTarget] : [];
+  }
+
+  renderSelectedProfiles() {
+    const box = document.getElementById("insp-selected-profiles");
+    if (!box) return;
+    const ids = this.getSearchTargetIds();
+    box.innerHTML = "";
+    box.style.marginBottom = ids.length ? "16px" : "0";
+    if (!ids.length) return;
+
+    const title = document.createElement("h3");
+    title.innerText = ids.length > 1 ? `Selected profiles (${ids.length})` : "Selected profile";
+    title.style.marginBottom = "8px";
+    box.appendChild(title);
+
+    ids.forEach(id => {
+      const person = this.gallery.find(p => p.id === id);
+      const card = document.createElement("div");
+      card.style.cssText = "display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-light)";
+
+      const img = document.createElement("img");
+      img.src = person.photo || "";
+      img.alt = person.name;
+      img.style.cssText = "width:64px;height:64px;object-fit:cover;border-radius:8px;flex-shrink:0";
+
+      const info = document.createElement("div");
+      const name = document.createElement("strong");
+      name.innerText = person.name;
+      const details = document.createElement("div");
+      details.style.fontSize = "0.8rem";
+      details.innerText = [person.dept, person.clearance, person.badge].filter(Boolean).join(" | ");
+
+      info.append(name, details);
+      card.append(img, info);
+      box.appendChild(card);
+    });
+  }
+
+  renderPeopleChoices() {
+    this.renderSelectedProfiles();
+    const row = document.getElementById("hist-people-row");
+    if (!row) return;
+    const chosen = new Set(this.getSearchTargetIds());
+    row.innerHTML = "";
+    const title = document.createElement("strong");
+    title.innerText = `People to search (up to ${MAX_SEARCH_PEOPLE}):`;
+    row.appendChild(title);
+
+    this.gallery.forEach(person => {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = chosen.has(person.id);
+      box.style.marginRight = "4px";
+      box.addEventListener("change", () => this.togglePerson(person.id, box.checked));
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(person.name));
+      row.appendChild(label);
+    });
+  }
+
+  togglePerson(id, ticked) {
+    const chosen = new Set(this.getSearchTargetIds());
+    if (ticked && chosen.size >= MAX_SEARCH_PEOPLE) {
+      this.setHistStatusPill(`You can select up to ${MAX_SEARCH_PEOPLE} people`, "error");
+      this.renderPeopleChoices();
+      return;
+    }
+    if (ticked) chosen.add(id);
+    else chosen.delete(id);
+    this.multiTargets = chosen;
+    this.showAsTarget([...chosen][0] || "auto");
+  }
+
+  // Point the video preview and Target dropdowns at one person
+  showAsTarget(id) {
+    this.selectedMatchTarget = id;
+    this.confirmedClipMatch = null;
+    this.pendingClipHit = null;
+    this.lastScannedCustomTime = -1;
+    ["match-target-selector", "clip-bar-target-select", "live-target-selector"].forEach(elId => {
+      const el = document.getElementById(elId);
+      if (el) el.value = id;
+    });
+    this.renderPeopleChoices();
+    if (this.isCustomVideo && id !== "auto") this.startVideoScanLoop();
   }
 
   resetTargetToDefault() {
     this.selectedMatchTarget = "auto";
+    this.multiTargets = new Set();
+    this.renderPeopleChoices();
     this.confirmedClipMatch = null;
     this.pendingClipHit = null;
     this.liveMatchHold = null;
@@ -2145,6 +2316,8 @@ class CCTVVisionSearchApp {
 
     const onTargetChange = (val) => {
       this.selectedMatchTarget = val;
+      this.multiTargets = new Set(this.gallery.some(p => p.id === val) ? [val] : []);
+      this.renderPeopleChoices();
       this.confirmedClipMatch = null;
       this.pendingClipHit = null;
       this.liveMatchHold = null;
@@ -2302,18 +2475,24 @@ class CCTVVisionSearchApp {
 
     const photoFileInput = document.getElementById("enroll-photo-file");
     photoFileInput.addEventListener("change", (e) => {
-      if (e.target.files && e.target.files[0]) {
-        const file = e.target.files[0];
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          this.customUploadedPhotoData = event.target.result;
-          const previewImg = document.getElementById("enroll-photo-preview");
-          previewImg.src = this.customUploadedPhotoData;
-          previewImg.style.display = "block";
-          document.getElementById("enroll-photo-placeholder").style.display = "none";
-        };
-        reader.readAsDataURL(file);
-      }
+      const files = Array.from(e.target.files || []).slice(0, MAX_ENROLL_PHOTOS);
+      if (!files.length) return;
+      const tooMany = e.target.files.length > MAX_ENROLL_PHOTOS;
+      // Kept as a promise so submitting early still gets every photo
+      this.enrollPhotosPromise = Promise.all(files.map(readPhotoResized))
+        .then(list => list.filter(Boolean));
+      this.enrollPhotosPromise.then(photos => {
+        const info = document.getElementById("enroll-photo-count");
+        if (info) {
+          info.innerText = `${photos.length} photo${photos.length === 1 ? "" : "s"} selected`
+            + (tooMany ? ` (only the first ${MAX_ENROLL_PHOTOS} are used)` : "");
+        }
+        if (!photos.length) return;
+        const previewImg = document.getElementById("enroll-photo-preview");
+        previewImg.src = photos[0];
+        previewImg.style.display = "block";
+        document.getElementById("enroll-photo-placeholder").style.display = "none";
+      });
     });
 
     // Enrollment Form Submit
@@ -2325,7 +2504,7 @@ class CCTVVisionSearchApp {
 
     // Export Incident Audit Log
     document.getElementById("btn-export-audit").addEventListener("click", () => {
-      this.exportAuditLogCSV();
+      this.exportSearchCSV();
     });
   }
 
@@ -2352,6 +2531,7 @@ class CCTVVisionSearchApp {
       name: file.name || `video_${idx + 1}.mp4`,
       file,
       url: URL.createObjectURL(file),
+      lastModified: file.lastModified || 0,
       duration: 0
     }));
     this.activeUploadedClipIndex = 0;
@@ -2750,6 +2930,14 @@ class CCTVVisionSearchApp {
     this.syncHistSearchControls();
   }
 
+  getHistTargetLabel() {
+    const t = this.selectedMatchTarget || "auto";
+    if (t === "__ADHOC_TARGET__") return "Uploaded photo";
+    if (t === "auto") return "Anyone enrolled";
+    const p = this.gallery.find(x => x.id === t);
+    return p ? p.name : "Target";
+  }
+
   probeVideoDuration(url) {
     return new Promise((resolve) => {
       const v = document.createElement("video");
@@ -2829,7 +3017,7 @@ class CCTVVisionSearchApp {
     const mergeGap = Math.max(2.5, intervalSec * 2.1);
     const list = this.histSearch.results;
     const personId = person ? person.id : "TARGET";
-    const last = list.length > 0 ? list[list.length - 1] : null;
+    const last = [...list].reverse().find(r => r.clipIndex === clipIndex && r.camId === camId && r.personId === personId) || null;
 
     if (
       last &&
@@ -2841,6 +3029,13 @@ class CCTVVisionSearchApp {
     ) {
       last.endTime = timeSec;
       last.hitCount += 1;
+      if (!Array.isArray(last.hits)) last.hits = [];
+      const prevHit = last.hits[last.hits.length - 1];
+      if (prevHit && prevHit.t === timeSec) {
+        prevHit.sim = Math.max(prevHit.sim, simPct);
+      } else if (last.hits.length < 2000) {
+        last.hits.push({ t: timeSec, sim: simPct });
+      }
       if (simPct > last.bestSimilarity || (simPct === last.bestSimilarity && dist < last.bestDist)) {
         last.bestSimilarity = simPct;
         last.bestDist = dist;
@@ -2862,10 +3057,18 @@ class CCTVVisionSearchApp {
         bestSimilarity: simPct,
         bestDist: dist,
         thumbnail: thumbnail || (person ? person.photo : ""),
-        hitCount: 1
+        hitCount: 1,
+        hits: [{ t: timeSec, sim: simPct }]
       });
     }
     this.renderHistResults();
+  }
+
+  formatHitTime(t, useHours = false) {
+    const tenths = Math.round(Math.max(0, t) * 10);
+    const base = this.formatDuration(Math.floor(tenths / 10), useHours);
+    const d = tenths % 10;
+    return d ? `${base}.${d}` : base;
   }
 
   renderHistResults() {
@@ -2884,12 +3087,22 @@ class CCTVVisionSearchApp {
 
     section.style.display = "flex";
     if (summary) {
+      const momentCount = results.reduce((n, r) => n + (Array.isArray(r.hits) ? r.hits.length : 1), 0);
+      const momentText = ` (${momentCount} matching moment${momentCount === 1 ? "" : "s"})`;
       if (st === "running" || st === "paused") {
-        summary.innerText = `${results.length} sighting window${results.length === 1 ? "" : "s"} found so far`;
+        summary.innerText = `${results.length} sighting window${results.length === 1 ? "" : "s"} found so far${momentText}`;
       } else if (st === "completed") {
         summary.innerText = results.length > 0
-          ? `${results.length} sighting window${results.length === 1 ? "" : "s"} found`
+          ? `${results.length} sighting window${results.length === 1 ? "" : "s"} found${momentText}`
           : "No matching sightings found in video";
+        const targets = this.histSearch.targets || [];
+        if (targets.length > 1) {
+          summary.innerText = targets.map(t => {
+            const found = results.filter(r => r.personId === t.id).length;
+            const missing = t.usable === false ? "no usable photo" : "Not found";
+            return `${t.name}: ${found ? `found (${found} window${found === 1 ? "" : "s"})` : missing}`;
+          }).join(" | ");
+        }
       }
     }
 
@@ -2900,8 +3113,8 @@ class CCTVVisionSearchApp {
       card.className = "hist-result-card";
 
       const useHours = (seg.clipDuration || 0) >= 3600;
-      const startLabel = this.formatDuration(seg.startTime, useHours);
-      const endLabel = this.formatDuration(seg.endTime, useHours);
+      const startLabel = this.formatHitTime(seg.startTime, useHours);
+      const endLabel = this.formatHitTime(seg.endTime, useHours);
       const rangeText = Math.abs(seg.endTime - seg.startTime) >= 0.4 ? `${startLabel} - ${endLabel}` : startLabel;
       const isStrong = seg.bestDist <= this.neuralEngine.STRICT_THRESHOLD || seg.bestSimilarity >= 65;
       const tierLabel = isStrong ? "Strong" : "Possible";
@@ -2931,8 +3144,9 @@ class CCTVVisionSearchApp {
       const multiClipPrefix = (this.uploadedClips && this.uploadedClips.length > 1 && seg.clipName)
         ? `${seg.clipName.slice(0, 20)} | `
         : "";
-      const namePrefix = this.selectedMatchTarget === "auto" ? `${seg.personName} | ` : "";
-      meta.innerText = `${multiClipPrefix}${namePrefix}Best match ${seg.bestSimilarity}% | click to jump`;
+      const namePrefix = (this.histSearch.targets || []).length > 1 ? `${seg.personName} | ` : "";
+      const hitTotal = Array.isArray(seg.hits) ? seg.hits.length : 1;
+      meta.innerText = `${multiClipPrefix}${namePrefix}Best match ${seg.bestSimilarity}% at ${this.formatHitTime(seg.bestTime, useHours)} | ${hitTotal} matching moment${hitTotal === 1 ? "" : "s"} | click to jump`;
 
       body.appendChild(topRow);
       body.appendChild(meta);
@@ -2940,12 +3154,35 @@ class CCTVVisionSearchApp {
       card.appendChild(body);
 
       card.addEventListener("click", () => this.jumpToHistoricalResult(seg));
-      listEl.appendChild(card);
+
+      const group = document.createElement("div");
+      group.className = "hist-result-group";
+      group.appendChild(card);
+
+      // Every matched moment in this window, with its time and match percentage
+      if (Array.isArray(seg.hits) && seg.hits.length > 0) {
+        const hitList = document.createElement("div");
+        hitList.className = "hist-hit-list";
+        hitList.setAttribute("aria-label", "All matching moments in this window");
+        seg.hits.forEach((h) => {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "hist-hit-chip" + (h.t === seg.bestTime ? " best" : "");
+          chip.innerText = `${this.formatHitTime(h.t, useHours)} \u00b7 ${h.sim}%`;
+          chip.title = `Match ${h.sim}% at ${this.formatHitTime(h.t, useHours)}` + (h.t === seg.bestTime ? " (best)" : "");
+          chip.addEventListener("click", () => this.jumpToHistoricalResult(seg, h.t));
+          hitList.appendChild(chip);
+        });
+        group.appendChild(hitList);
+      }
+      listEl.appendChild(group);
     });
   }
 
-  async jumpToHistoricalResult(segment) {
+  async jumpToHistoricalResult(segment, atTime) {
     if (!segment) return;
+    const jumpTime = Number.isFinite(atTime) ? atTime : segment.bestTime;
+    if (this.gallery.some(p => p.id === segment.personId)) this.showAsTarget(segment.personId);
 
     if (segment.clipIndex >= 0 && this.uploadedClips && this.uploadedClips[segment.clipIndex]) {
       if (!this.isCustomVideo || this.activeUploadedClipIndex !== segment.clipIndex) {
@@ -2959,8 +3196,8 @@ class CCTVVisionSearchApp {
       this.confirmedClipMatch = null;
       this.pendingClipHit = null;
       this.lastScannedCustomTime = -1;
-      await this.seekVideoToTime(this.videoElem, segment.bestTime, 3000);
-      this.currentTime = this.videoElem.currentTime || segment.bestTime;
+      await this.seekVideoToTime(this.videoElem, jumpTime, 3000);
+      this.currentTime = this.videoElem.currentTime || jumpTime;
       this.updateScrubber();
       this.startVideoScanLoop();
       return;
@@ -2975,7 +3212,7 @@ class CCTVVisionSearchApp {
       this.isPlaying = false;
       const playBtn = document.getElementById("btn-toggle-play");
       if (playBtn) playBtn.innerText = "Play";
-      this.currentTime = segment.bestTime;
+      this.currentTime = jumpTime;
       this.updateScrubber();
       const matchedPerson = this.gallery.find(p => p.id === segment.personId) || null;
       this.updateIdentityInspector({
@@ -2993,8 +3230,8 @@ class CCTVVisionSearchApp {
 
     // Real searches only: need an uploaded video and a chosen person
     const hasVideo = this.isCustomVideo && this.uploadedClips.length > 0;
-    const target = this.selectedMatchTarget;
-    if (!hasVideo || !target || target === "auto" || target === "unknown") {
+    const targetIds = this.getSearchTargetIds();
+    if (!hasVideo || !targetIds.length) {
       this.histSearch.status = "idle";
       this.histSearch.results = [];
       this.renderHistResults();
@@ -3005,6 +3242,9 @@ class CCTVVisionSearchApp {
     }
 
     const runId = ++this.histSearch.runId;
+    this.histSearch.searchedAt = new Date();
+    this.histSearch.targets = targetIds.map(id => ({ id, name: this.gallery.find(p => p.id === id).name }));
+    this.histSearch.clips = this.uploadedClips;
     this.histSearch.status = "running";
     this.histSearch.results = [];
     this.histSearch.pausedAtMs = 0;
@@ -3018,7 +3258,7 @@ class CCTVVisionSearchApp {
     const intervalSec = Math.max(0.5, parseFloat(intervalEl ? intervalEl.value : "1") || 1);
 
     try {
-      const effectiveTarget = this.selectedMatchTarget || "auto";
+      const effectiveTarget = targetIds[0];
       if (effectiveTarget === "unknown") {
         this.histSearch.status = "idle";
         this.setHistStatusPill("Select a person or upload a photo", "error");
@@ -3046,9 +3286,9 @@ class CCTVVisionSearchApp {
           return;
         }
       } else if (effectiveTarget !== "auto") {
-        const person = this.gallery.find(p => p.id === effectiveTarget);
-        if (person) {
-          await this.neuralEngine.ensurePersonDescriptor(person);
+        for (const id of targetIds) {
+          const person = this.gallery.find(p => p.id === id);
+          if (person) await this.neuralEngine.ensurePersonDescriptor(person);
         }
       } else {
         await this.neuralEngine.prewarmGallery(this.gallery);
@@ -3064,6 +3304,11 @@ class CCTVVisionSearchApp {
         this.syncHistSearchControls();
         return;
       }
+
+      this.histSearch.targets.forEach(t => {
+        const person = this.gallery.find(p => p.id === t.id);
+        t.usable = !!this.neuralEngine.getCachedDescriptors(person).length;
+      });
 
       this.setHistStatusPill("Searching...", "running");
       const searchStartMs = performance.now();
@@ -3085,7 +3330,7 @@ class CCTVVisionSearchApp {
         const state = {
           runId,
           intervalSec,
-          effectiveTarget,
+          targetIds,
           searchGallery,
           searchStartMs,
           totalDurationSec,
@@ -3143,6 +3388,8 @@ class CCTVVisionSearchApp {
         scanVid.load();
       });
 
+      clip.unreadable = !scanVid.videoWidth;
+
       const dur = Number.isFinite(scanVid.duration) && scanVid.duration > 0
         ? scanVid.duration
         : (clip.duration || 1);
@@ -3178,11 +3425,11 @@ class CCTVVisionSearchApp {
         const dets = await this.neuralEngine.detectFacesFromVideo(scanVid, scanOpts);
         if (!(await this.waitHistPauseOrCancel(state.runId))) return;
 
-        for (const det of dets) {
+        for (const det of dets) for (const targetId of state.targetIds) {
           const evalRes = this.neuralEngine.evaluateFaceAgainstTarget(
             det.descriptor,
             state.searchGallery,
-            state.effectiveTarget,
+            targetId,
             this.neuralEngine.MATCH_THRESHOLD,
             det.score !== undefined ? det.score : 1.0,
             0.44
@@ -3682,10 +3929,33 @@ class CCTVVisionSearchApp {
     const clearance = document.getElementById("enroll-clearance").value;
     const color = document.querySelector("input[name='avatar-color']:checked").value;
     const initials = name.split(" ").map(n => n[0]).join("").slice(0, 2).toUpperCase();
-    const newId = `AUTH_${String(this.gallery.length + 1).padStart(3, "0")}`;
+    // Next free number, so a new person never overwrites an existing one after a delete
+    const lastNum = this.gallery.reduce((max, p) => Math.max(max, parseInt(String(p.id).replace(/^AUTH_/, ""), 10) || 0), 0);
+    const newId = `AUTH_${String(lastNum + 1).padStart(3, "0")}`;
     const seed = Math.floor(Math.random() * 800) + 100;
 
-    const photo = this.customUploadedPhotoData ? this.customUploadedPhotoData : createCustomAvatar(initials, color);
+    const selected = this.enrollPhotosPromise ? await this.enrollPhotosPromise : [];
+    this.enrollPhotosPromise = null;
+
+    // Keep only photos in which a face can be read
+    let photos = selected;
+    let skipped = 0;
+    let noFace = false;
+    if (selected.length && this.neuralEngine && await this.neuralEngine.ensureLoaded()) {
+      const usable = [];
+      for (const item of selected) {
+        const det = await this.neuralEngine.extractDescriptorFromPhoto(item).catch(() => null);
+        if (det && det.descriptor) usable.push(item);
+      }
+      if (usable.length) {
+        photos = usable;
+        skipped = selected.length - usable.length;
+      } else {
+        photos = selected.slice(0, 1);
+        noFace = true;
+      }
+    }
+    const photo = photos[0] || createCustomAvatar(initials, color);
 
     const newPerson = {
       id: newId,
@@ -3698,11 +3968,12 @@ class CCTVVisionSearchApp {
       photo,
       baseFeatureSeed: seed,
       enrolledAt: "Just now (ArcFace 512-D DB)",
-      photosCount: 1,
+      extraPhotos: photos.slice(1),
+      photosCount: Math.max(1, photos.length),
       vector: []
     };
 
-    if (this.customUploadedPhotoData && this.neuralEngine) {
+    if (photos.length && this.neuralEngine) {
       await this.neuralEngine.ensurePersonDescriptor(newPerson);
     }
 
@@ -3722,7 +3993,8 @@ class CCTVVisionSearchApp {
     }
 
     // Reset upload state
-    this.customUploadedPhotoData = null;
+    const countInfo = document.getElementById("enroll-photo-count");
+    if (countInfo) countInfo.innerText = "";
     document.getElementById("enroll-photo-file").value = "";
     document.getElementById("enroll-photo-preview").style.display = "none";
     document.getElementById("enroll-photo-placeholder").style.display = "flex";
@@ -3732,7 +4004,11 @@ class CCTVVisionSearchApp {
     // Automatically set this newly enrolled person as the active target!
     this.selectTargetProfile(newPerson.id);
 
-    alert(`Successfully enrolled: "${name}" (${badge})!\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
+    const photoNote = noFace
+      ? "Warning: no clear face was found in the photos, so matching may not work."
+      : `Photos used: ${photos.length}${skipped ? ` (${skipped} skipped, no clear face)` : ""}`;
+
+    alert(`Successfully enrolled: "${name}" (${badge})!\n${photoNote}\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
   }
 
   // --- 8. Delete Enrolled Person (with Database API call) ---
@@ -4992,17 +5268,60 @@ class CCTVVisionSearchApp {
     ctx.fillRect(x + 2, y + 48, 10, 40);
   }
 
-  exportAuditLogCSV() {
-    let csv = "IncidentID,CameraID,CameraName,PersonID,PersonName,Department,ConfidenceScore,Timestamp,Status\n";
-    this.filteredSightings.forEach(s => {
-      csv += `"${s.id}","${s.camId}","${s.camName}","${s.personId}","${s.name}","${s.dept}","${(s.confidence * 100).toFixed(1)}%","${s.formattedTime}","${s.isAuthorized ? "AUTHORIZED" : "REVIEW_REQUIRED"}"\n`;
+  // CSV of the latest search only: one row per matching moment
+  exportSearchCSV() {
+    const { status, searchedAt } = this.histSearch;
+    const targets = this.histSearch.targets || [];
+    if (status === "running" || status === "paused") {
+      this.setHistStatusPill("Wait for the search to finish, then export", "error");
+      return;
+    }
+    const windows = (this.histSearch.results || []).filter(r => r.clipIndex >= 0 && targets.some(t => t.id === r.personId));
+    const sameVideos = this.histSearch.clips === this.uploadedClips;
+    if (!searchedAt || !sameVideos || (status !== "completed" && windows.length === 0)) {
+      this.setHistStatusPill("Run a search first, then export", "error");
+      return;
+    }
+
+    const pad = v => String(v).padStart(2, "0");
+    const d = searchedAt;
+    // Short date so it fits the column without showing ########
+    const month = d.toLocaleString("en-GB", { month: "short" }).slice(0, 3);
+    const date = `${pad(d.getDate())}-${month}-${pad(d.getFullYear() % 100)}`;
+    const cell = v => {
+      let text = String(v);
+      if (/^[=+\-@]/.test(text)) text = `'${text}`; // stop Excel running it as a formula
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+
+    const rows = [["Search date", "Target", "Video", "Person matched",
+      "Time in video", "Match %", "Result", "Best match"]];
+    windows.forEach(r => {
+      r.hits.forEach(h => {
+        rows.push([date, r.personName, r.clipName, r.personName,
+          this.formatHitTime(h.t, h.t >= 3600), h.sim,
+          h.sim >= 65 ? "Strong" : "Possible", // same 65% cut-off as the result cards
+          h.t === r.bestTime ? "Yes" : "No"]);
+      });
     });
 
+    // One row for each video where the person did not appear
+    if (status === "completed") {
+      this.histSearch.clips.forEach((clip, i) => {
+        targets.forEach(t => {
+          if (windows.some(r => r.clipIndex === i && r.personId === t.id)) return;
+          const note = clip.unreadable ? "Could not read video" : t.usable === false ? "No usable photo" : "Not found";
+          rows.push([date, t.name, clip.name, note, "", "", "", "No"]);
+        });
+      });
+    }
+
+    const csv = "\uFEFF" + rows.map(row => row.map(cell).join(",")).join("\r\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `CCTV_Authorized_Sightings_Audit_${Date.now()}.csv`;
+    a.download = `CCTV_Search_${targets.map(t => t.name).join("_").replace(/[^a-z0-9]+/gi, "_")}_${Date.now()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }

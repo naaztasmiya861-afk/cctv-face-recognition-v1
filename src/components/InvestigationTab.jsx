@@ -27,7 +27,7 @@ export default function InvestigationTab() {
 
         <div className="inv-toolbar-right">
           <button type="button" id="btn-export-audit" className="btn btn-secondary">
-            Export audit CSV
+            Export search CSV
           </button>
         </div>
       </div>
@@ -92,6 +92,11 @@ export default function InvestigationTab() {
 
             <div className="hist-clip-queue-row" id="hist-clip-queue-row" style={{ display: "none" }} />
 
+            <div
+              id="hist-people-row"
+              style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginBottom: "10px", fontSize: "0.85rem" }}
+            />
+
             <div className="hist-search-controls">
               <select
                 id="hist-scan-interval"
@@ -140,6 +145,9 @@ export default function InvestigationTab() {
         {/* Right Side: Identity Inspector */}
         <div className="investigation-side">
           <div className="card live-inspector-card">
+            {/* Profiles of every person ticked for search */}
+            <div id="insp-selected-profiles" />
+
             <div className="panel-header" style={{ marginBottom: "12px" }}>
               <h3>Identity inspector</h3>
               <span className="cam-indicator" id="insp-cam-source">
