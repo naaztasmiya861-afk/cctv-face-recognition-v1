@@ -145,9 +145,6 @@ export default function InvestigationTab() {
         {/* Right Side: Identity Inspector */}
         <div className="investigation-side">
           <div className="card live-inspector-card">
-            {/* Profiles of every person ticked for search */}
-            <div id="insp-selected-profiles" />
-
             <div className="panel-header" style={{ marginBottom: "12px" }}>
               <h3>Identity inspector</h3>
               <span className="cam-indicator" id="insp-cam-source">
