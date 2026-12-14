@@ -2217,27 +2217,116 @@ class CCTVVisionSearchApp {
     });
   }
 
+  // Target dropdown: tick up to 3 people, or pick the intruder simulation
   renderPeopleChoices() {
     this.renderMultiInspectors(true);
-    const row = document.getElementById("hist-people-row");
-    if (!row) return;
-    const chosen = new Set(this.getSearchTargetIds());
-    row.innerHTML = "";
-    const title = document.createElement("strong");
-    title.innerText = `People to search (up to ${MAX_SEARCH_PEOPLE}):`;
-    row.appendChild(title);
+    const host = document.getElementById("target-multi");
+    if (!host) return;
+
+    if (!this.targetMenuBound) {
+      this.targetMenuBound = true;
+      document.addEventListener("click", (e) => {
+        const box = document.getElementById("target-multi");
+        if (this.targetMenuOpen && box && !e.composedPath().includes(box)) {
+          this.targetMenuOpen = false;
+          this.renderPeopleChoices();
+        }
+      });
+    }
+
+    const chosen = this.getSearchTargetIds();
+    const intruder = this.selectedMatchTarget === "unknown";
+    const people = chosen.map(id => this.gallery.find(p => p.id === id));
+    const choose = value => {
+      const select = document.getElementById("clip-bar-target-select");
+      if (!select) return;
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+
+    host.innerHTML = "";
+    host.style.position = "relative";
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "select-input";
+    button.style.cssText = "text-align:left;min-width:260px;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer";
+    button.innerText = (people.length === 0
+      ? (intruder ? "⚠️ Simulate Unregistered Intruder (0%)" : "-- Select Target Person --")
+      : people.length === 1
+        ? `👤 Target: ${people[0].name} (${people[0].badge})`
+        : `👤 Targets: ${people.map(p => p.name).join(", ")}`) + "  ▾";
+    button.addEventListener("click", () => {
+      this.targetMenuOpen = !this.targetMenuOpen;
+      this.targetDraft = new Set(chosen); // ticks are only applied when Select is clicked
+      this.renderPeopleChoices();
+    });
+    host.appendChild(button);
+    if (!this.targetMenuOpen) return;
+
+    const draft = this.targetDraft || new Set(chosen);
+    const panel = document.createElement("div");
+    panel.style.cssText = "position:absolute;top:calc(100% + 4px);left:0;z-index:60;min-width:340px;width:max-content;padding:6px;white-space:nowrap;"
+      + "background:var(--bg-card,#fff);border:1px solid var(--border-color,#d0d7e2);border-radius:10px;"
+      + "box-shadow:0 8px 24px rgba(15,23,42,.18)";
+    const row = (extra = "") => {
+      const el = document.createElement("div");
+      el.style.cssText = "display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:6px;cursor:pointer;" + extra;
+      el.addEventListener("mouseenter", () => { el.style.background = "rgba(37,99,235,.08)"; });
+      el.addEventListener("mouseleave", () => { el.style.background = ""; });
+      return el;
+    };
+
+    const clear = row("color:#64748b");
+    clear.innerText = "-- Select Target Person --";
+    clear.addEventListener("click", () => { this.targetMenuOpen = false; choose("auto"); });
+    panel.appendChild(clear);
 
     this.gallery.forEach(person => {
-      const label = document.createElement("label");
+      const isOn = draft.has(person.id);
+      const full = !isOn && draft.size >= MAX_SEARCH_PEOPLE;
+      const item = row(full ? "opacity:.45" : "");
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.checked = chosen.has(person.id);
-      box.style.marginRight = "4px";
-      box.addEventListener("change", () => this.togglePerson(person.id, box.checked));
-      label.appendChild(box);
-      label.appendChild(document.createTextNode(person.name));
-      row.appendChild(label);
+      box.checked = isOn;
+      box.disabled = full;
+      box.style.pointerEvents = "none";
+      item.append(box, document.createTextNode(`👤 Target: ${person.name} (${person.badge})`));
+      item.addEventListener("click", () => {
+        if (isOn) draft.delete(person.id);
+        else if (!full) draft.add(person.id);
+        this.targetDraft = draft;
+        this.renderPeopleChoices();
+      });
+      panel.appendChild(item);
     });
+
+    const sim = row("border-top:1px solid var(--border-color,#e2e8f0);margin-top:4px");
+    sim.innerText = "⚠️ Simulate Unregistered Intruder (0%)";
+    sim.addEventListener("click", () => { this.targetMenuOpen = false; choose("unknown"); });
+    panel.appendChild(sim);
+
+    const hint = document.createElement("div");
+    hint.style.cssText = "padding:6px 10px 2px;font-size:.75rem;color:#64748b";
+    hint.innerText = `Select up to ${MAX_SEARCH_PEOPLE} people`;
+    panel.appendChild(hint);
+
+    // Appears once someone is ticked
+    if (draft.size > 0) {
+      const apply = document.createElement("button");
+      apply.type = "button";
+      apply.className = "btn btn-primary";
+      apply.style.cssText = "width:100%;margin-top:6px";
+      apply.innerText = `Select (${draft.size})`;
+      apply.addEventListener("click", () => {
+        this.multiTargets = new Set(draft);
+        this.targetMenuOpen = false;
+        this.targetDraft = null;
+        this.showAsTarget([...draft][0]);
+      });
+      panel.appendChild(apply);
+    }
+    host.appendChild(panel);
   }
 
   togglePerson(id, ticked) {
@@ -2679,6 +2768,9 @@ class CCTVVisionSearchApp {
     // Export Incident Audit Log
     document.getElementById("btn-export-audit").addEventListener("click", () => {
       this.exportSearchCSV();
+    });
+    document.getElementById("btn-export-pdf").addEventListener("click", () => {
+      this.exportSearchPDF();
     });
   }
 
@@ -5444,8 +5536,85 @@ class CCTVVisionSearchApp {
     ctx.fillRect(x + 2, y + 48, 10, 40);
   }
 
+  // Export does not need the Search button: if the current video and people have not been searched yet, search first
+  async ensureSearchedForExport() {
+    const h = this.histSearch;
+    if (h.status === "running" || h.status === "paused") {
+      this.setHistStatusPill("Wait for the search to finish, then export", "error");
+      return false;
+    }
+    const ids = this.getSearchTargetIds();
+    const targets = h.targets || [];
+    const alreadySearched = h.status === "completed" && h.clips === this.uploadedClips
+      && ids.length === targets.length && ids.every(id => targets.some(t => t.id === id));
+    if (alreadySearched) return true;
+    await this.startHistoricalSearch(); // also explains what is missing (no video or no person)
+    return this.histSearch.status === "completed";
+  }
+
+  // PDF report of the latest search: each person, the times they appeared and their face pictures
+  async exportSearchPDF() {
+    if (!(await this.ensureSearchedForExport())) return;
+    const { status, searchedAt } = this.histSearch;
+    const targets = this.histSearch.targets || [];
+    if (status === "running" || status === "paused") {
+      this.setHistStatusPill("Wait for the search to finish, then export", "error");
+      return;
+    }
+    const results = (this.histSearch.results || []).filter(r => r.clipIndex >= 0 && targets.some(t => t.id === r.personId));
+
+    const pad = v => String(v).padStart(2, "0");
+    const d = searchedAt;
+    const clips = this.histSearch.clips;
+    const data = {
+      date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      videos: clips.map(c => c.name),
+      disclaimer: "Matches are suggestions. Please check them in the video.",
+      people: targets.map(t => {
+        const person = this.gallery.find(p => p.id === t.id) || {};
+        return {
+          name: t.name,
+          dept: person.dept,
+          badge: person.badge,
+          clearance: person.clearance,
+          photo: person.photo,
+          videos: clips.map((clip, i) => ({
+            name: clip.name,
+            unreadable: !!clip.unreadable,
+            windows: results
+              .filter(r => r.clipIndex === i && r.personId === t.id)
+              .sort((a, b) => a.startTime - b.startTime)
+              .map(r => ({
+                start: this.formatHitTime(r.startTime, r.startTime >= 3600),
+                end: this.formatHitTime(r.endTime, r.endTime >= 3600),
+                best: this.formatHitTime(r.bestTime, r.bestTime >= 3600),
+                pct: r.bestSimilarity,
+                result: r.bestSimilarity >= 65 ? "Strong" : "Possible",
+                thumb: r.thumbnail
+              }))
+          }))
+        };
+      })
+    };
+
+    try {
+      const { buildSearchReport } = await import("./pdfReport");
+      const blob = await buildSearchReport(data);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `CCTV_Report_${targets.map(t => t.name).join("_").replace(/[^a-z0-9]+/gi, "_")}_${Date.now()}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      console.error("PDF report failed:", err);
+      this.setHistStatusPill("Could not create the PDF report", "error");
+    }
+  }
+
   // CSV of the latest search only: one row per matching moment
-  exportSearchCSV() {
+  async exportSearchCSV() {
+    if (!(await this.ensureSearchedForExport())) return;
     const { status, searchedAt } = this.histSearch;
     const targets = this.histSearch.targets || [];
     if (status === "running" || status === "paused") {
@@ -5453,11 +5622,6 @@ class CCTVVisionSearchApp {
       return;
     }
     const windows = (this.histSearch.results || []).filter(r => r.clipIndex >= 0 && targets.some(t => t.id === r.personId));
-    const sameVideos = this.histSearch.clips === this.uploadedClips;
-    if (!searchedAt || !sameVideos || (status !== "completed" && windows.length === 0)) {
-      this.setHistStatusPill("Run a search first, then export", "error");
-      return;
-    }
 
     const pad = v => String(v).padStart(2, "0");
     const d = searchedAt;
