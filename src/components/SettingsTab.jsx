@@ -119,40 +119,6 @@ export default function SettingsTab() {
             </button>
           </div>
         </div>
-
-        <div className="card recognition-card">
-          <div className="settings-card-header">
-            <h3>Recognition Architecture Documentation</h3>
-            <p className="subtext">
-              Technical guide covering the conversion from 128-D ResNet-34 Euclidean distance to 512-D ArcFace Cosine Similarity.
-            </p>
-          </div>
-
-          <div className="recognition-footer">
-            <a
-              href="/docs/ARCFACE_MIGRATION.pdf"
-              download="Euclidean_to_ArcFace_Migration.pdf"
-              className="btn btn-primary"
-            >
-              Download PDF
-            </a>
-            <a
-              href="/docs/ARCFACE_MIGRATION.pdf"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn btn-secondary"
-            >
-              Open PDF
-            </a>
-            <a
-              href="/docs/ARCFACE_MIGRATION.md"
-              download="Euclidean_to_ArcFace_Migration.md"
-              className="btn btn-secondary"
-            >
-              Download Markdown (.md)
-            </a>
-          </div>
-        </div>
       </div>
     </section>
   );
