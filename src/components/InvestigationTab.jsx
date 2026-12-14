@@ -10,9 +10,11 @@ export default function InvestigationTab() {
             <label htmlFor="clip-bar-target-select" className="inv-target-label">
               Target
             </label>
-            <select id="clip-bar-target-select" className="select-input">
+            <select id="clip-bar-target-select" className="select-input" style={{ display: "none" }}>
               <option value="auto">⚡ Auto-Scan All Enrolled</option>
             </select>
+            {/* Pick up to 3 people from this dropdown */}
+            <div id="target-multi" />
           </div>
           <input type="file" id="direct-clip-input" accept="video/mp4,video/webm,video/quicktime,video/*" multiple style={{ display: "none" }} />
           <button type="button" id="btn-upload-direct-clip" className="btn btn-primary">
@@ -28,6 +30,9 @@ export default function InvestigationTab() {
         <div className="inv-toolbar-right">
           <button type="button" id="btn-export-audit" className="btn btn-secondary">
             Export search CSV
+          </button>
+          <button type="button" id="btn-export-pdf" className="btn btn-secondary" style={{ marginLeft: "8px" }}>
+            Export PDF report
           </button>
         </div>
       </div>
@@ -92,11 +97,6 @@ export default function InvestigationTab() {
 
             <div className="hist-clip-queue-row" id="hist-clip-queue-row" style={{ display: "none" }} />
 
-            <div
-              id="hist-people-row"
-              style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", marginBottom: "10px", fontSize: "0.85rem" }}
-            />
-
             <div className="hist-search-controls">
               <select
                 id="hist-scan-interval"
@@ -145,9 +145,6 @@ export default function InvestigationTab() {
         {/* Right Side: Identity Inspector */}
         <div className="investigation-side">
           <div className="card live-inspector-card">
-            {/* Profiles of every person ticked for search */}
-            <div id="insp-selected-profiles" />
-
             <div className="panel-header" style={{ marginBottom: "12px" }}>
               <h3>Identity inspector</h3>
               <span className="cam-indicator" id="insp-cam-source">
