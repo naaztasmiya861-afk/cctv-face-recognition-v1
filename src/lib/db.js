@@ -164,6 +164,12 @@ export async function addSearchAlerts(items) {
   await db.query("DELETE FROM search_alerts WHERE id NOT IN (SELECT id FROM search_alerts ORDER BY at DESC LIMIT 200)");
   return added;
 }
+export async function deleteSearchAlerts(ids) {
+  const clean = Array.isArray(ids) ? ids.map(id => String(id)).filter(Boolean) : [];
+  if (!clean.length) return 0;
+  const res = await (await getDb()).query("DELETE FROM search_alerts WHERE id = ANY($1::text[])", [clean]);
+  return res.rowCount;
+}
 export async function listSightings() {
   const {rows}=await (await getDb()).query("SELECT * FROM sightings ORDER BY created_at DESC LIMIT 500");
   return rows.map(r=>({id:r.id,camId:r.cam_id,camName:r.cam_name,personId:r.person_id,name:r.name,dept:r.dept,

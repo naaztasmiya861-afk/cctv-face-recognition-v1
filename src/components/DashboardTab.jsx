@@ -125,6 +125,15 @@ export default function DashboardTab() {
         <div className="card recent-alerts-card">
           <div className="panel-header">
             <h3>Recent alerts</h3>
+            <div className="alerts-header-actions" id="alerts-header-actions">
+              <label className="alerts-select-all-label" title="Select all alerts">
+                <input type="checkbox" id="alerts-select-all" />
+                <span>Select all</span>
+              </label>
+              <button type="button" id="btn-delete-alerts" className="btn btn-danger-outline btn-sm" disabled>
+                Delete
+              </button>
+            </div>
           </div>
           <div className="recent-alerts-list" id="recent-alerts-list">
             {/* Dynamically populated */}

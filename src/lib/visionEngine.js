@@ -1221,8 +1221,12 @@ class NeuralFaceEngine {
   }
 
   evaluateFaceAgainstTarget(descriptor, gallery, selectedMatchTarget, matchThreshold = this.MATCH_THRESHOLD, detScore = 1.0, minMatchScore = 0.0) {
+    const isMultiArray = Array.isArray(selectedMatchTarget);
+    const targetIds = isMultiArray ? selectedMatchTarget.filter(Boolean) : [];
+    const targetIdSet = isMultiArray ? new Set(targetIds) : null;
+
     let targetPerson = null;
-    if (selectedMatchTarget && selectedMatchTarget !== "auto" && selectedMatchTarget !== "unknown") {
+    if (!isMultiArray && selectedMatchTarget && selectedMatchTarget !== "auto" && selectedMatchTarget !== "unknown") {
       targetPerson = gallery.find(p => p.id === selectedMatchTarget) || null;
     }
 
@@ -1250,6 +1254,25 @@ class NeuralFaceEngine {
     scores.sort((a, b) => a.dist - b.dist);
     const best = scores[0] || null;
     const second = scores[1] || null;
+
+    if (targetIdSet && targetIdSet.size > 0) {
+      const bestSelected = scores.find(s => targetIdSet.has(s.person.id)) || null;
+      if (!bestSelected) {
+        const fallbackPerson = gallery.find(p => targetIdSet.has(p.id)) || null;
+        return { isFound: false, matchedPerson: null, targetPerson: fallbackPerson, distance: 1.0 };
+      }
+      const isClosest = best && best.person.id === bestSelected.person.id;
+      const minStrictMargin = Math.min(0.04, this.MARGIN_THRESHOLD);
+      const strictMarginOk = !second || (second.dist - bestSelected.dist >= minStrictMargin);
+      const clearMargin = !second || (second.dist - bestSelected.dist >= this.MARGIN_THRESHOLD);
+      const isFound = qualityOk && isClosest && ((bestSelected.dist <= this.STRICT_THRESHOLD && strictMarginOk) || (bestSelected.dist <= matchThreshold && clearMargin));
+      return {
+        isFound,
+        matchedPerson: isFound ? bestSelected.person : null,
+        targetPerson: bestSelected.person,
+        distance: bestSelected.dist
+      };
+    }
 
     if (targetPerson) {
       if (targetDist === Infinity) {
@@ -1362,6 +1385,9 @@ class CCTVVisionSearchApp {
       lastSeenAt: 0
     };
     this.cameraWallState = null;
+    this.selectedAlertIds = new Set();
+    this.deletedAlertIds = new Set();
+    this.visibleAlertIds = [];
     this.authenticatedOfficer = null;
     this._dataBootstrapped = false;
     this._officersListenersBound = false;
@@ -2346,7 +2372,7 @@ class CCTVVisionSearchApp {
   }
 
   // Point the video preview and Target dropdowns at one person
-  showAsTarget(id) {
+  async showAsTarget(id) {
     this.selectedMatchTarget = id;
     this.confirmedClipMatch = null;
     this.pendingClipHit = null;
@@ -2356,7 +2382,14 @@ class CCTVVisionSearchApp {
       if (el) el.value = id;
     });
     this.renderPeopleChoices();
-    if (this.isCustomVideo && id !== "auto") this.startVideoScanLoop();
+    const targetIds = this.getSearchTargetIds();
+    if (targetIds.length && this.neuralEngine && this.neuralEngine.isReady) {
+      for (const tid of targetIds) {
+        const person = this.gallery.find(p => p.id === tid);
+        if (person && !person.isAdHoc) await this.neuralEngine.ensurePersonDescriptor(person);
+      }
+    }
+    if (this.isCustomVideo && (id !== "auto" || targetIds.length > 0)) this.startVideoScanLoop();
   }
 
   resetTargetToDefault() {
@@ -2550,6 +2583,23 @@ class CCTVVisionSearchApp {
         this.renderGalleryCards();
         this.renderCommandDashboard();
       });
+    }
+
+    const alertsSelectAll = document.getElementById("alerts-select-all");
+    if (alertsSelectAll) {
+      alertsSelectAll.addEventListener("change", (e) => {
+        const checked = !!e.target.checked;
+        (this.visibleAlertIds || []).forEach(id => {
+          if (checked) this.selectedAlertIds.add(id);
+          else this.selectedAlertIds.delete(id);
+        });
+        this.renderCommandDashboard();
+      });
+    }
+
+    const deleteAlertsBtn = document.getElementById("btn-delete-alerts");
+    if (deleteAlertsBtn) {
+      deleteAlertsBtn.addEventListener("click", () => this.deleteSelectedAlerts());
     }
 
     // Camera Selector
@@ -2901,8 +2951,10 @@ class CCTVVisionSearchApp {
     }
 
     await this.neuralEngine.ensureLoaded();
-    if (hasTarget) {
-      const targetPerson = this.getSearchGallery().find(p => p.id === this.selectedMatchTarget);
+    const targetIds = this.getSearchTargetIds();
+    const idsToPrepare = targetIds.length ? targetIds : (hasTarget ? [this.selectedMatchTarget] : []);
+    for (const tid of idsToPrepare) {
+      const targetPerson = this.getSearchGallery().find(p => p.id === tid);
       if (targetPerson && !targetPerson.isAdHoc) {
         await this.neuralEngine.ensurePersonDescriptor(targetPerson);
       }
@@ -4438,9 +4490,17 @@ class CCTVVisionSearchApp {
     alertsContainer.style.maxHeight = "430px";
     alertsContainer.style.overflowY = "auto";
 
+    const allAlerts = this.getAlertHistory();
+    const validIds = new Set(allAlerts.map(a => a.id));
+    [...this.selectedAlertIds].forEach(id => {
+      if (!validIds.has(id)) this.selectedAlertIds.delete(id);
+    });
+
     const visibleAlerts = alertItems.filter(item =>
       !q || item.title.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)
     ).slice(0, 100);
+    this.visibleAlertIds = visibleAlerts.map(item => item.id);
+    this.syncAlertSelectionUI();
 
     alertsContainer.innerHTML = "";
     if (visibleAlerts.length === 0) {
@@ -4449,9 +4509,9 @@ class CCTVVisionSearchApp {
     }
 
     visibleAlerts.forEach(item => {
+      const isSelected = this.selectedAlertIds.has(item.id);
       const row = document.createElement("div");
-      row.className = "alert-row";
-      row.style.cursor = "default";
+      row.className = `alert-row${isSelected ? " selected" : ""}`;
       row.innerHTML = `
         <span class="alert-badge ${item.badgeClass}">${item.badgeText}</span>
         <div class="alert-text">
@@ -4459,8 +4519,52 @@ class CCTVVisionSearchApp {
           <span>${item.sub}</span>
         </div>
       `;
+      row.addEventListener("click", () => {
+        const nextChecked = !this.selectedAlertIds.has(item.id);
+        if (nextChecked) this.selectedAlertIds.add(item.id);
+        else this.selectedAlertIds.delete(item.id);
+        row.classList.toggle("selected", nextChecked);
+        this.syncAlertSelectionUI();
+      });
       alertsContainer.appendChild(row);
     });
+  }
+
+  syncAlertSelectionUI() {
+    const visibleIds = this.visibleAlertIds || [];
+    const selectedVisibleCount = visibleIds.filter(id => this.selectedAlertIds.has(id)).length;
+    const selectAllEl = document.getElementById("alerts-select-all");
+    if (selectAllEl) {
+      selectAllEl.disabled = visibleIds.length === 0;
+      selectAllEl.checked = visibleIds.length > 0 && selectedVisibleCount === visibleIds.length;
+      selectAllEl.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleIds.length;
+    }
+    const deleteBtn = document.getElementById("btn-delete-alerts");
+    if (deleteBtn) {
+      const count = this.selectedAlertIds.size;
+      deleteBtn.disabled = count === 0;
+      deleteBtn.innerText = count > 0 ? `Delete (${count})` : "Delete";
+    }
+  }
+
+  async deleteSelectedAlerts() {
+    const ids = [...this.selectedAlertIds];
+    if (!ids.length) return;
+    const idSet = new Set(ids);
+    ids.forEach(id => this.deletedAlertIds.add(id));
+    this.alertHistory = this.getAlertHistory().filter(a => !idSet.has(a.id));
+    this.selectedAlertIds.clear();
+    this.cacheAlertHistory();
+    this.renderCommandDashboard();
+    try {
+      await fetch("/api/alerts", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids })
+      });
+    } catch (err) {
+      console.warn("Could not delete alerts from server", err);
+    }
   }
 
   getCameraWallState() {
@@ -4604,7 +4708,9 @@ class CCTVVisionSearchApp {
       if (onlyLocal.length) this.saveAlertsToServer(onlyLocal); // alerts saved before the database existed
 
       const keep = new Map();
-      [...server, ...local].forEach(a => { if (!keep.has(a.id)) keep.set(a.id, a); });
+      [...server, ...local].forEach(a => {
+        if (!this.deletedAlertIds.has(a.id) && !keep.has(a.id)) keep.set(a.id, a);
+      });
       this.alertHistory = [...keep.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
       this.cacheAlertHistory();
       this.renderCommandDashboard();
@@ -5304,8 +5410,11 @@ class CCTVVisionSearchApp {
     ctx.drawImage(this.videoElem, drawX, drawY, drawW, drawH);
 
     const activeGallery = this.getSearchGallery();
+    const selectedIds = this.isLiveCamera ? [] : this.getSearchTargetIds();
+    const isMultiTarget = selectedIds.length > 1;
+    const evalTarget = isMultiTarget ? selectedIds : this.selectedMatchTarget;
     let selectedTargetPerson = null;
-    if (this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
+    if (!isMultiTarget && this.selectedMatchTarget && this.selectedMatchTarget !== "auto" && this.selectedMatchTarget !== "unknown") {
       selectedTargetPerson = activeGallery.find(p => p.id === this.selectedMatchTarget) || null;
     }
 
@@ -5315,12 +5424,13 @@ class CCTVVisionSearchApp {
 
     const cachedCount = this.gallery.filter(p => this.neuralEngine.getCachedDescriptor(p)).length;
     let primaryMatch = null;
+    const matchedInFrame = new Map();
 
     activeDetections.forEach(det => {
       const evalResult = this.neuralEngine.evaluateFaceAgainstTarget(
         det.descriptor,
         activeGallery,
-        this.selectedMatchTarget,
+        evalTarget,
         modeOpts.matchThreshold,
         det.score !== undefined ? det.score : 1.0,
         modeOpts.minMatchScore || 0.0
@@ -5374,6 +5484,12 @@ class CCTVVisionSearchApp {
       }
 
       const simPct = this.neuralEngine.computeSimilarityPercent(rawDist);
+      if (isFound && displayPerson) {
+        const prev = matchedInFrame.get(displayPerson.id);
+        if (!prev || simPct > prev.simPct) {
+          matchedInFrame.set(displayPerson.id, { person: displayPerson, simPct });
+        }
+      }
       const boxColor = isFound ? "#10b981" : (livenessPending ? "#f59e0b" : "#ef4444");
 
       const bx = drawX + det.normBox.x * drawW;
@@ -5399,7 +5515,7 @@ class CCTVVisionSearchApp {
         ? `TARGET FOUND: ${displayPerson.name} (${simPct}%)`
         : livenessPending
           ? `LIVENESS CHECK: BLINK OR TURN HEAD (${simPct}%)`
-          : `NOT FOUND (${selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED"}: ${simPct}%)`;
+          : `NOT FOUND (${isMultiTarget ? `${selectedIds.length} TARGETS` : (selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED")}: ${simPct}%)`;
 
       ctx.font = "bold 12px 'JetBrains Mono', monospace";
       const tagWidth = Math.max(bw + 40, ctx.measureText(tagText).width + 18);
@@ -5619,6 +5735,12 @@ class CCTVVisionSearchApp {
         if (!this.neuralEngine.isReady) {
           hudElem.className = "hud-bottom-left";
           hudElem.innerText = this.neuralEngine.lastError || "LOADING ARCFACE 512-D MODEL...";
+        } else if (matchedInFrame.size > 1) {
+          const foundSummary = [...matchedInFrame.values()]
+            .map(m => `${m.person.name} (${m.simPct}%)`)
+            .join(", ");
+          hudElem.className = "hud-bottom-left status-found";
+          hudElem.innerText = `TARGET FOUND: ${foundSummary} | ACCESS GRANTED`;
         } else if (primaryMatch.isAuthorized && primaryMatch.person) {
           const p = primaryMatch.person;
           hudElem.className = "hud-bottom-left status-found";
@@ -5627,10 +5749,10 @@ class CCTVVisionSearchApp {
             : `TARGET FOUND: ${p.name} (${p.badge}) | ${primarySimPct}% SIMILARITY | ACCESS GRANTED`;
         } else if (activeDetections.length > 0) {
           hudElem.className = "hud-bottom-left status-notfound";
-          hudElem.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED"} | ${primarySimPct}% SIMILARITY | NOT TARGET`;
+          hudElem.innerText = `NOT FOUND: ${isMultiTarget ? `${selectedIds.length} SELECTED TARGETS` : (selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED")} | ${primarySimPct}% SIMILARITY | NOT TARGET`;
         } else {
           hudElem.className = "hud-bottom-left status-notfound";
-          hudElem.innerText = `NOT FOUND: ${selectedTargetPerson ? selectedTargetPerson.name : "NO FACE"} | 0% SIMILARITY | ${modeOpts.emptyPrompt}`;
+          hudElem.innerText = `NOT FOUND: ${isMultiTarget ? `${selectedIds.length} SELECTED TARGETS` : (selectedTargetPerson ? selectedTargetPerson.name : "NO FACE")} | 0% SIMILARITY | ${modeOpts.emptyPrompt}`;
         }
       }
     }
