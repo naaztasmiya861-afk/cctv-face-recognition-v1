@@ -1,52 +1,34 @@
-# Updated AI backend (added)
+# Vision Search — CCTV Historical Facial Recognition & Verification
 
-This update preserves the original Next.js dashboard and adds a separate Python AI service.
+A **Next.js 15 (App Router) + React 19** surveillance facial recognition web application for **historical CCTV video search**, **live webcam verification with liveness checks**, and **personnel identity management**, backed by **PostgreSQL** and in-browser **ONNX Runtime Web** neural inference.
 
-## Database change
+---
 
-The Next.js application database has been migrated from SQLite to PostgreSQL. PostgreSQL stores personnel, officers, recognition settings and sightings. The legacy `database/gallery.json` file is retained only as a one-time import seed when the PostgreSQL personnel table is empty.
+## Core Face Recognition & Detection Stack
 
-Setup instructions: see [`POSTGRESQL_SETUP.md`](./POSTGRESQL_SETUP.md).
-
-## New target architecture
-
-- Existing UI: Next.js 15 + React 19 (preserved)
-- AI API: Python + FastAPI
-- Detection/recognition: SCRFD detector + ArcFace-based InsightFace model pack (only after model licensing is verified)
-- Runtime/video: ONNX Runtime + OpenCV + FFmpeg
-- Production data store: PostgreSQL + pgvector
-- Camera input: RTSP/RTSPS
-- New authenticated Next.js proxy routes: `/api/ai/health`, `/api/ai/search`, `/api/ai/personnel/enroll`, `/api/ai/videos/analyze`
-
-## Run the new services
-
-1. Install Docker Desktop.
-2. Copy root `.env.example` to `.env`; change the database password in both variables.
-3. Follow `ai-service/README.md` for obtaining and placing properly licensed model weights.
-4. Start services with `npm run ai:up`.
-5. Open `http://localhost:8000/health` and `http://localhost:8000/docs`.
-6. Run the existing web app separately with `npm install` and `npm run dev`.
-
-The Settings screen now includes an AI service health panel. The browser calls authenticated Next.js routes; the AI service key stays server-side.
-
-## Important migration status
-
-This is an additive backend foundation, not a claim that every existing browser workflow has already been migrated. The existing `src/lib/visionEngine.js` and `face-api.js` prototype still power the current Personnel/Live Camera/Investigation UI. The new Python service has real inference endpoints, historical-video processing and RTSP worker endpoints, but the existing UI's enrollment and camera/video workflows still need to be connected to those endpoints and tested with authorized model weights and real cameras. The current Next.js application now uses PostgreSQL for personnel, officers, recognition settings and sightings. The Python AI service also uses the same PostgreSQL database for its separate AI tables and pgvector embeddings. See `POSTGRESQL_SETUP.md` for setup and optional SQLite migration instructions.
-
-# Vision Search — CCTV Face Recognition & Verification
-
-An enterprise **Next.js (App Router)** surveillance face-recognition web application for real-time laptop webcam verification and uploaded video clip investigation against an enrolled personnel database. Neural face detection, facial landmark checks, and descriptor matching run locally in the browser via `face-api.js`, backed by Next.js REST API routes and PostgreSQL persistence.
+- **Face Detection:** **SCRFD** (`public/models/det_500m.onnx`) + **RetinaFace** (`public/models/retinaface_mnet025.onnx`) executed locally in the browser via `onnxruntime-web`, with 5-point landmark affine alignment (`112×112`).
+- **Face Recognition:** **ArcFace** (`public/models/w600k_mbf.onnx`) generating **512-dimensional L2-normalized embeddings** compared using **cosine distance** (`1 - cosineSimilarity(u, v)`) with runner-up margin separation.
 
 ---
 
 ## Key Features
 
-- **Officer Login (`LoginScreen`):** Officer ID authentication (`OFF-10482` / `Vision@2026`), demo **Fill** helper, password toggle, and sidebar **Sign out**.
-- **Command Dashboard (`DashboardTab`):** Live KPI summary cards, 2×2 **Camera wall** (`CAM-01`, `CAM-02`, `CAM-03`, and **Live Camera**), and **Recent alerts**.
-- **Live Cameras (`LiveCameraTab`):** Real-time webcam face verification with target selection, hidden reference until target chosen, `2500ms` blink-hold smoothing, and live biometric inspectors.
-- **Investigation (`InvestigationTab`):** Upload `MP4`/`WebM` clips, select a target, scrub playback, verify faces with multi-layer false-positive filtering, and export logs via **Export audit CSV**.
-- **Personnel (`PersonnelTab`):** 3-column personnel registry cards with portrait upload, in-browser 128-D face descriptor enrollment (`/api/gallery`), and profile removal.
-- **Settings (`SettingsTab`):** Configurable **Recognition** distance sliders (per device) and **Officers and access** controls (`Active`/`Disabled` toggles and **Add officer**).
+- **Officer Sign-In (`LoginScreen`):** Authenticated officer login backed by PostgreSQL (`OFF-10482` / `Vision@2026` default seed), demo **Fill** button, password visibility toggle, and sidebar **Sign out**.
+- **Command Dashboard (`DashboardTab`):**
+  - Live KPI cards (`Cameras online`, `Enrolled personnel`, `Sightings today`, `Not-found alerts`).
+  - **Dynamic 2×2 Camera Wall (`CAM-01`, `CAM-02`, `CAM-03`, `Live Camera`):** Reflects real historical search and live camera outcomes (`Standby`, `Searching...`, matched name, `Review`, `NOT FOUND`, `LIVE FEED`, `Streaming`).
+  - **Recent Alerts:** Persistent alert feed (PostgreSQL `search_alerts` + `localStorage`, up to 100 items) capturing results from both **Historical Video Searches** and **Live Camera** sessions.
+- **Historical Video Search & Investigation (`InvestigationTab`):**
+  - Upload single or multiple `MP4`, `WebM`, or `MOV` clips (supports multi-hour clips with `HH:MM:SS` duration display).
+  - Select up to 3 enrolled targets (`#target-multi`) or upload an ad-hoc target photo.
+  - Full-video historical search with configurable scan intervals (`0.5s`, `1s`, `2s`, `5s`), live progress bar, ETA remaining, and **Pause / Resume / Cancel** controls.
+  - Clickable sighting windows and timestamp chips to jump straight to detected moments, plus **Export search CSV** and **Export PDF report**.
+- **Live Camera Verification (`LiveCameraTab`):**
+  - Real-time laptop webcam scanning using **ArcFace 512-D** with blink/head-turn **liveness verification**.
+  - Side-by-side **Identity Inspector** comparing the live face crop against the enrolled reference photo.
+  - Automatically records **FOUND** or **NOT FOUND** outcomes into Dashboard **Recent Alerts**.
+- **Personnel Registry (`PersonnelTab`):** Enroll, inspect, and remove authorized personnel profiles with frontal portrait + multi-photo (`extraPhotos`) 512-D ArcFace embeddings stored in PostgreSQL (`/api/gallery`).
+- **Settings (`SettingsTab`):** Tune matching distance thresholds (**Strict**, **Video clip**, **Live camera**, **Margin over runner-up**) via `/api/settings` and manage officer accounts (`Active` / `Disabled` / **Add officer**) via `/api/officers`.
 
 ---
 
@@ -55,18 +37,19 @@ An enterprise **Next.js (App Router)** surveillance face-recognition web applica
 ```text
 +-----------------------------------------------------------------------+
 |                       Browser (Client Layer)                          |
-|  Next.js React UI ("use client" components) + HTML5 Canvas / Video    |
+|  Next.js 15 / React 19 UI + HTML5 Canvas / Video                      |
 |                                                                       |
 |  LoginScreen | Sidebar | Dashboard | LiveCameras | Investigation       |
 |  Personnel   | Settings | Modals                                      |
 |                                                                       |
 |  +-----------------------------------------------------------------+  |
 |  | Vision Engine (src/lib/visionEngine.js)                         |  |
-|  |  - Auth & Officer Access Store (localStorage + sessionStorage)  |  |
-|  |  - Recognition Threshold Store (localStorage)                   |  |
-|  |  - NeuralFaceMatcher (public/vendor/face-api.js)                |  |
-|  |    * SSD MobileNet v1 / TinyFace / 68-Landmarks / 128-D Vectors |  |
-|  |    * Model Weights served from /public/models/                  |  |
+|  |  - NeuralFaceEngine (onnxruntime-web)                           |  |
+|  |    * SCRFD (det_500m.onnx) + RetinaFace (retinaface_mnet025.onnx)|  |
+|  |    * 5-Point Alignment (112x112) + ArcFace 512-D (w600k_mbf.onnx)|  |
+|  |  - Historical multi-clip frame scanner (Pause / Resume / Cancel)|  |
+|  |  - Live Camera liveness + Found/Not Found alert tracking        |  |
+|  |  - PDF & CSV search report generation (src/lib/pdfReport.js)    |  |
 |  +-----------------------------------------------------------------+  |
 +-----------------------------------+-----------------------------------+
                                     | fetch("/api/...")
@@ -74,63 +57,34 @@ An enterprise **Next.js (App Router)** surveillance face-recognition web applica
 +-----------------------------------------------------------------------+
 |                   Next.js Server Layer (Node.js)                      |
 |  src/app/api/                                                         |
-|   - GET, POST  /api/gallery        -> Read / Upsert personnel         |
-|   - DELETE     /api/gallery/[id]   -> Remove enrolled person          |
-|   - POST       /api/reset-gallery  -> Clear personnel records in PostgreSQL     |
-|   - GET, POST  /api/sightings      -> Read / Store sighting records   |
+|   - POST      /api/auth/login, /logout   -> Officer session auth      |
+|   - GET       /api/auth/me               -> Current signed-in officer |
+|   - GET/POST  /api/gallery, /[id]        -> Personnel CRUD            |
+|   - POST      /api/reset-gallery         -> Clear personnel gallery   |
+|   - GET/POST  /api/sightings             -> Recorded sightings        |
+|   - GET/POST  /api/alerts                -> Recent Alerts history     |
+|   - GET/POST  /api/settings              -> Recognition thresholds    |
+|   - GET/POST/PATCH /api/officers         -> Officer access control    |
 +-----------------------------------+-----------------------------------+
                                     | PostgreSQL (src/lib/db.js)
                                     v
 +-----------------------------------------------------------------------+
-|                         PostgreSQL Database                            |
-|   - personnel                 (Enrolled profiles & descriptors)       |
-|   - officers                  (Officer accounts and password hashes)  |
-|   - recognition_settings      (Recognition thresholds)               |
-|   - sightings                 (Recorded sighting events)               |
+|                         PostgreSQL Database                           |
+|   - personnel                 (Profiles, photos & 512-D embeddings)   |
+|   - officers                  (Officer accounts & password hashes)    |
+|   - recognition_settings      (Distance & margin thresholds)          |
+|   - sightings                 (Historical & live detection events)    |
+|   - search_alerts             (Dashboard Recent Alerts history)       |
 +-----------------------------------------------------------------------+
 ```
-
----
-
-## End-to-End Working Flow
-
-### 1. Officer Sign-In & Session Initialization
-1. App opens on **Sign in** (`LoginScreen`).
-2. `initAuth()` loads the officer list from `localStorage` (`cctv_officers_access`, seeding `OFF-10482`, `OFF-20931`, and disabled `OFF-30777`).
-3. Validating credentials checks that the Officer ID exists, is `active: true`, and matches the password (`Vision@2026` by default).
-4. Once authenticated, `initGalleryDatabase()` fetches enrolled profiles from `GET /api/gallery` (falling back to `localStorage` if offline) and pre-warms neural descriptors in memory.
-
-### 2. Personnel Enrollment Flow
-1. Open **Personnel** -> click **Enroll person**.
-2. Upload a frontal portrait image (`JPG`/`PNG`), enter Name, Badge ID, Department, Clearance Level, and avatar accent color.
-3. `NeuralFaceMatcher.ensurePersonDescriptor()` detects the face in the portrait (with padded/upscaled fallback if needed) and computes a 128-D face descriptor.
-4. `POST /api/gallery` saves the profile into the PostgreSQL `personnel` table, and the target dropdowns across **Live Cameras** and **Investigation** update automatically.
-
-### 3. Live Camera Verification Flow
-1. Open **Live Cameras** -> select a **Target** (optional) -> click **Start camera**.
-2. Without a target selected, the enrolled reference slot remains blank/standby.
-3. With a target selected, `startVideoScanLoop()` captures webcam frames onto an offscreen canvas (`minConfidence: 0.28`, `enhanceContrast: true`), extracts faces + 68 landmarks + 128-D descriptors, and compares Euclidean distances against the gallery using `LIVE_CAMERA_THRESHOLD` (default `0.58`) and `MARGIN_THRESHOLD` (default `0.06`).
-4. Confirmed hits trigger a **green** `TARGET FOUND (100%)` bounding box and hold smoothly across brief blinks (`2500ms`); non-matching faces show **red** `NOT FOUND (0%)`.
-
-### 4. Uploaded Video Investigation & Anti-False-Positive Flow
-1. Open **Investigation** -> choose a **Target** -> upload an `MP4`/`WebM` file via **Insert video clip**. (Video scanning remains in standby until both a target and video clip are ready.)
-2. `detectFacesFromVideo()` scans both the resized full frame (`minConfidence: 0.60`) and overlapping **3×2 native-resolution zoomed tiles** (`minConfidence: 0.66`) to spot distant pedestrians cleanly.
-3. Each candidate bounding box passes **four validation gates**:
-   - **Aspect & Box Size:** Valid aspect ratio (`0.55–1.38`) and minimum box height (`>= 26px`).
-   - **68-Point Landmark Anatomy:** Validates horizontal eye separation, nose position below eyes, and mouth below nose.
-   - **Pixel & Skin Chrominance Check (`hasValidFacePixels`):** On color videos, verifies interior luminance contrast (`stdDev >= 10`) and warm skin-tone presence (`>= 16%`), rejecting sneakers, pavement, poles, and text signs.
-   - **Distance + Runner-Up Margin + Multi-Scan Lock:** Compares distance against `MATCH_THRESHOLD` (`0.52`) / `STRICT_THRESHOLD` (`0.46`) with runner-up separation (`MARGIN_THRESHOLD`), and requires **3 distinct scan frames** (`scanSeq`) spanning `>= 0.25s` before locking `TARGET FOUND (100%)`.
-
-### 5. Settings & Dynamic Threshold Tuning
-- Adjusting sliders under **Settings -> Recognition** and clicking **Save settings** updates `STRICT_THRESHOLD`, `MATCH_THRESHOLD`, `LIVE_CAMERA_THRESHOLD`, and `MARGIN_THRESHOLD` on the live `NeuralFaceMatcher` and persists them in `localStorage` (`cctv_recognition_settings`).
 
 ---
 
 ## How to Run Locally
 
 ### Prerequisites
-- **Node.js** `18+` (tested with Node.js `v24.15.0`)
-- **npm** `9+`
+- **Node.js** `18+`
+- **PostgreSQL** (`DATABASE_URL` configured in `.env` or `.env.local` — see [`POSTGRESQL_SETUP.md`](./POSTGRESQL_SETUP.md))
 
 ### 1. Clone & Install Dependencies
 ```bash
@@ -139,23 +93,32 @@ cd cctv-face-recognition-v1
 npm install
 ```
 
-### 2. Start the Application
-- **Development Mode** (hot reload):
+### 2. Configure PostgreSQL
+Add your PostgreSQL connection string to `.env.local`:
+```env
+DATABASE_URL="postgresql://<user>:<password>@localhost:5432/<dbname>"
+```
+Tables (`personnel`, `officers`, `recognition_settings`, `sightings`, `search_alerts`) are created automatically on startup (`getDb()` in `src/lib/db.js`), or can be initialized manually via:
+```bash
+npm run db:init
+```
+
+### 3. Start the Application
+- **Development Mode:**
   ```bash
   npm run dev
   ```
-- **Production Mode** (optimized build):
+- **Production Mode:**
   ```bash
   npm run build
   npm run start
   ```
 
-### 3. Open in Browser
-1. Navigate to **`http://localhost:3000`**
-2. Sign in with:
+### 4. Open in Browser
+1. Open **`http://localhost:3000`**.
+2. Sign in with the default officer account:
    - **Officer ID:** `OFF-10482` (or `OFF-20931`)
    - **Password:** `Vision@2026`
-3. Hard refresh (`Ctrl + F5`) if updating from an older cached build.
 
 ---
 
@@ -163,12 +126,16 @@ npm install
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/gallery` | Returns enrolled personnel profiles from PostgreSQL |
-| `POST` | `/api/gallery` | Upserts a newly enrolled profile or saves the full gallery array |
-| `DELETE` | `/api/gallery/[id]` | Deletes an enrolled person by ID from PostgreSQL |
+| `POST` | `/api/auth/login` | Authenticates an active officer and sets session cookie |
+| `POST` | `/api/auth/logout` | Clears the current officer session |
+| `GET` | `/api/auth/me` | Returns the authenticated officer profile |
+| `GET` / `POST` | `/api/gallery` | Lists or upserts enrolled personnel profiles |
+| `DELETE` | `/api/gallery/[id]` | Removes an enrolled person by ID |
 | `POST` | `/api/reset-gallery` | Clears PostgreSQL personnel records |
-| `GET` | `/api/sightings` | Returns stored sighting logs from PostgreSQL |
-| `POST` | `/api/sightings` | Stores a sighting entry (keeps latest 500 records) |
+| `GET` / `POST` | `/api/sightings` | Reads or stores sighting records (latest 500) |
+| `GET` / `POST` | `/api/alerts` | Reads or saves Dashboard Recent Alerts (latest 100) |
+| `GET` / `POST` | `/api/settings` | Reads or updates recognition threshold settings |
+| `GET` / `POST` / `PATCH` | `/api/officers` | Lists, adds, or toggles officer access status |
 
 ---
 
@@ -179,34 +146,40 @@ cctv-face-recognition-v1/
 ├── src/
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── gallery/
-│   │   │   │   ├── [id]/route.js        # DELETE /api/gallery/:id
-│   │   │   │   └── route.js             # GET, POST /api/gallery
+│   │   │   ├── alerts/route.js          # GET, POST /api/alerts
+│   │   │   ├── auth/                    # login, logout, me routes
+│   │   │   ├── gallery/                 # GET, POST /api/gallery & DELETE /[id]
+│   │   │   ├── officers/route.js        # Officer management routes
 │   │   │   ├── reset-gallery/route.js   # POST /api/reset-gallery
+│   │   │   ├── settings/route.js        # Recognition settings routes
 │   │   │   └── sightings/route.js       # GET, POST /api/sightings
-│   │   ├── globals.css                  # Light enterprise stylesheet
-│   │   ├── layout.js                    # Root layout, fonts & face-api.js script
+│   │   ├── globals.css                  # Application stylesheet
+│   │   ├── layout.js                    # Root layout & ONNX Runtime setup
 │   │   └── page.js                      # Main app view mounting React tabs & engine
 │   ├── components/
-│   │   ├── DashboardTab.jsx             # KPIs, 2x2 Camera Wall & Recent alerts
-│   │   ├── InvestigationTab.jsx         # Video clip verification & CSV audit export
-│   │   ├── LiveCameraTab.jsx            # Real-time webcam detection & inspectors
-│   │   ├── LoginScreen.jsx              # Officer sign-in screen
+│   │   ├── DashboardTab.jsx             # KPIs, 2x2 Camera Wall & Recent Alerts
+│   │   ├── InvestigationTab.jsx         # Historical video search & CSV/PDF export
+│   │   ├── LiveCameraTab.jsx            # Live webcam verification & liveness HUD
+│   │   ├── LoginScreen.jsx              # Officer sign-in form
 │   │   ├── Modals.jsx                   # Enroll person & Add officer modals
-│   │   ├── PersonnelTab.jsx             # 3-column horizontal personnel registry cards
-│   │   ├── SettingsTab.jsx              # Recognition distance sliders & Officer access
-│   │   └── Sidebar.jsx                  # Primary sidebar navigation & Sign out
+│   │   ├── PersonnelTab.jsx             # Enrolled personnel gallery cards
+│   │   ├── SettingsTab.jsx              # Threshold sliders & officer access
+│   │   └── Sidebar.jsx                  # Navigation sidebar & sign out
 │   └── lib/
-│       ├── db.js                        # PostgreSQL connection, schema and data access
-│       └── visionEngine.js              # NeuralFaceMatcher & CCTVVisionSearchApp engine
+│       ├── auth.js                      # Session signing & password hashing
+│       ├── db.js                        # PostgreSQL pool, schema & queries
+│       ├── pdfReport.js                 # Historical search PDF report generator
+│       └── visionEngine.js              # NeuralFaceEngine & CCTVVisionSearchApp
 ├── public/
-│   ├── models/                          # face-api.js neural model weights & manifests
-│   └── vendor/
-│       └── face-api.js                  # Browser face detection & 128-D vector library
+│   └── models/
+│       ├── det_500m.onnx                # SCRFD face detector
+│       ├── retinaface_mnet025.onnx      # RetinaFace face detector
+│       └── w600k_mbf.onnx               # ArcFace 512-D recognition model
 ├── database/
 │   └── gallery.json                     # Legacy one-time personnel import seed
+├── POSTGRESQL_SETUP.md                  # PostgreSQL setup instructions
+├── netlify.toml                         # Netlify deployment configuration
 ├── next.config.mjs                      # Next.js configuration
-├── jsconfig.json                        # Path alias (@/* -> ./src/*)
 ├── package.json                         # Dependencies & npm scripts
 └── README.md                            # Project documentation
 ```
