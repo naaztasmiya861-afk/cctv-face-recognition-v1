@@ -51,13 +51,17 @@ export default function DashboardTab() {
               <div className="camera-tile-screen">
                 <span className="tile-rec">REC</span>
                 <span className="tile-zone">LOBBY</span>
-                <div className="tile-box green">
-                  <span className="tile-box-tag">Dr Rahul</span>
+                <div className="tile-box muted" id="cam-01-box">
+                  <span className="tile-box-tag" id="cam-01-label">
+                    Standby
+                  </span>
                 </div>
               </div>
               <div className="camera-tile-footer">
                 <span className="tile-name">CAM-01 Main HQ Entrance</span>
-                <span className="tile-status online">Online</span>
+                <span className="tile-status online" id="cam-01-status">
+                  Online
+                </span>
               </div>
             </div>
 
@@ -65,13 +69,17 @@ export default function DashboardTab() {
               <div className="camera-tile-screen">
                 <span className="tile-rec">REC</span>
                 <span className="tile-zone">3F</span>
-                <div className="tile-box red">
-                  <span className="tile-box-tag">NOT FOUND</span>
+                <div className="tile-box muted" id="cam-02-box">
+                  <span className="tile-box-tag" id="cam-02-label">
+                    Standby
+                  </span>
                 </div>
               </div>
               <div className="camera-tile-footer">
                 <span className="tile-name">CAM-02 Secure Lab Corridor</span>
-                <span className="tile-status online">Online</span>
+                <span className="tile-status online" id="cam-02-status">
+                  Online
+                </span>
               </div>
             </div>
 
@@ -79,10 +87,17 @@ export default function DashboardTab() {
               <div className="camera-tile-screen">
                 <span className="tile-rec">REC</span>
                 <span className="tile-zone">B1</span>
+                <div className="tile-box muted" id="cam-03-box">
+                  <span className="tile-box-tag" id="cam-03-label">
+                    Standby
+                  </span>
+                </div>
               </div>
               <div className="camera-tile-footer">
                 <span className="tile-name">CAM-03 Server Vault B1</span>
-                <span className="tile-status online">Online</span>
+                <span className="tile-status online" id="cam-03-status">
+                  Online
+                </span>
               </div>
             </div>
 
@@ -90,7 +105,7 @@ export default function DashboardTab() {
               <div className="camera-tile-screen">
                 <span className="tile-rec">REC</span>
                 <span className="tile-zone">WEBCAM</span>
-                <div className="tile-box green">
+                <div className="tile-box muted" id="webcam-tile-box">
                   <span className="tile-box-tag" id="webcam-tile-label">
                     Ready
                   </span>

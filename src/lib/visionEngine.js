@@ -1118,16 +1118,8 @@ class NeuralFaceEngine {
     this.frameCtx.filter = "none";
 
     const candidates = [];
-    const pushCandidates = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY, isTile = false) => {
+    const pushCandidates = (dets, srcCtx, srcW, srcH, srcOffsetX, srcOffsetY) => {
       dets.forEach(d => {
-        // Reject detections sliced by an interior zoomed tile boundary so half-faces never corrupt alignment
-        if (isTile) {
-          const pad = 4;
-          if (srcOffsetX > 0 && d.box.x <= pad) return;
-          if (srcOffsetX + srcW < fw && d.box.x + d.box.width >= srcW - pad) return;
-          if (srcOffsetY > 0 && d.box.y <= pad) return;
-          if (srcOffsetY + srcH < fh && d.box.y + d.box.height >= srcH - pad) return;
-        }
         if (!this.isPlausibleFace(d.box, d.fivePts, minBoxSize)) return;
         if (options.validateTexture && !this.hasValidFaceStructureAndTexture(srcCtx, srcW, srcH, d.box)) return;
         const normBox = {
@@ -1142,8 +1134,6 @@ class NeuralFaceEngine {
         candidates.push({
           normBox,
           score: d.score || 0,
-          detector: d.detector || (isTile ? "scrfd_tile" : "full"),
-          isFullFrame: !isTile,
           frameFivePts,
           ear: liveness.ear,
           yaw: liveness.yaw
@@ -1157,7 +1147,7 @@ class NeuralFaceEngine {
       useRetina: true,
       yieldBetween: true
     });
-    pushCandidates(fullDets, this.frameCtx, fw, fh, 0, 0, false);
+    pushCandidates(fullDets, this.frameCtx, fw, fh, 0, 0);
 
     // Zoomed 3x2 tiles using SCRFD on frozen frameCanvas for small/distant street faces
     if (options.tiledScan && fw >= 480 && fh >= 270) {
@@ -1187,31 +1177,18 @@ class NeuralFaceEngine {
         this.tileCtx.drawImage(this.frameCanvas, ox, oy, srcTileW, srcTileH, 0, 0, srcTileW, srcTileH);
         const tilePrep = this.prepareDetectorInput(this.tileCanvas, false);
         const tileDets = await this.detectWithScrfd(tilePrep, tileMinConf);
-        pushCandidates(tileDets, this.tileCtx, srcTileW, srcTileH, ox, oy, true);
+        pushCandidates(tileDets, this.tileCtx, srcTileW, srcTileH, ox, oy);
         await this.yieldToUI();
       }
     }
 
-    // Prefer unclipped full-frame boxes first for clean crops, then detector confidence
-    candidates.sort((a, b) => {
-      if (a.isFullFrame !== b.isFullFrame) return a.isFullFrame ? -1 : 1;
-      return b.score - a.score;
-    });
-
+    candidates.sort((a, b) => b.score - a.score);
     const maxEmbeds = options.maxEmbeds || 10;
     const merged = [];
     for (const item of candidates) {
-      const existing = merged.find(m => this.computeBoxIoU(m.normBox, item.normBox) >= 0.35);
-      if (existing) {
-        // Keep at most 1 alternate alignment from a different scale/detector (helpful on angled faces)
-        if (existing.descriptors.length < 2 && (item.isFullFrame !== existing.isFullFrame || item.detector !== existing.detector)) {
-          const altDesc = await this.extractArcFaceFromPoints(this.frameCanvas, item.frameFivePts);
-          await this.yieldToUI();
-          if (altDesc) existing.descriptors.push(altDesc);
-        }
-        continue;
-      }
-      if (merged.length >= maxEmbeds) continue;
+      if (merged.length >= maxEmbeds) break;
+      const duplicate = merged.some(m => this.computeBoxIoU(m.normBox, item.normBox) >= 0.35);
+      if (duplicate) continue;
 
       const descriptor = await this.extractArcFaceFromPoints(this.frameCanvas, item.frameFivePts);
       await this.yieldToUI();
@@ -1220,10 +1197,7 @@ class NeuralFaceEngine {
         faceCrop: this.cropFace(this.frameCanvas, item.normBox),
         normBox: item.normBox,
         score: item.score,
-        isFullFrame: item.isFullFrame,
-        detector: item.detector,
         descriptor,
-        descriptors: [descriptor],
         ear: item.ear,
         yaw: item.yaw
       });
@@ -1246,7 +1220,7 @@ class NeuralFaceEngine {
     return canvas.toDataURL("image/jpeg", 0.86);
   }
 
-  evaluateFaceAgainstTarget(descriptorOrList, gallery, selectedMatchTarget, matchThreshold = this.MATCH_THRESHOLD, detScore = 1.0, minMatchScore = 0.0) {
+  evaluateFaceAgainstTarget(descriptor, gallery, selectedMatchTarget, matchThreshold = this.MATCH_THRESHOLD, detScore = 1.0, minMatchScore = 0.0) {
     let targetPerson = null;
     if (selectedMatchTarget && selectedMatchTarget !== "auto" && selectedMatchTarget !== "unknown") {
       targetPerson = gallery.find(p => p.id === selectedMatchTarget) || null;
@@ -1254,13 +1228,6 @@ class NeuralFaceEngine {
 
     if (selectedMatchTarget === "unknown") {
       return { isFound: false, matchedPerson: null, targetPerson: null, distance: 1.0 };
-    }
-
-    const probeDescs = Array.isArray(descriptorOrList)
-      ? descriptorOrList.filter(Boolean)
-      : (descriptorOrList ? [descriptorOrList] : []);
-    if (!probeDescs.length) {
-      return { isFound: false, matchedPerson: null, targetPerson, distance: 1.0 };
     }
 
     const qualityOk = detScore >= minMatchScore;
@@ -1272,14 +1239,8 @@ class NeuralFaceEngine {
     for (const person of gallery) {
       const descs = this.getCachedDescriptors(person);
       if (!descs.length) continue;
-      // The closest of the person's photos and aligned frame views counts
-      let dist = Infinity;
-      for (const pDesc of descs) {
-        for (const qDesc of probeDescs) {
-          const d = this.cosineDistance(qDesc, pDesc);
-          if (d < dist) dist = d;
-        }
-      }
+      // The closest of the person's photos counts
+      const dist = Math.min(...descs.map(d => this.cosineDistance(descriptor, d)));
       scores.push({ person, dist });
       if (targetPerson && person.id === targetPerson.id) {
         targetDist = dist;
@@ -1400,6 +1361,7 @@ class CCTVVisionSearchApp {
       passedAt: 0,
       lastSeenAt: 0
     };
+    this.cameraWallState = null;
     this.authenticatedOfficer = null;
     this._dataBootstrapped = false;
     this._officersListenersBound = false;
@@ -1522,7 +1484,9 @@ class CCTVVisionSearchApp {
       await this.initRecognitionSettings();
       await this.initOfficersSettings();
       await this.initGalleryDatabase();
+      this.loadAlertHistory();
     } else {
+      this.loadAlertHistory();
       await Promise.all([
         this.initRecognitionSettings(),
         this.loadOfficersList().then(() => this.renderOfficersAccess()),
@@ -2197,8 +2161,8 @@ class CCTVVisionSearchApp {
     let best = null;
     if (this.isCustomVideo && desc.length) {
       (this.customVideoDetections || []).forEach(det => {
-        const res = this.neuralEngine.evaluateFaceAgainstTarget(det.descriptors || det.descriptor, this.gallery, person.id,
-          this.neuralEngine.MATCH_THRESHOLD, det.score !== undefined ? det.score : 1, 0.44);
+        const res = this.neuralEngine.evaluateFaceAgainstTarget(det.descriptor, this.gallery, person.id,
+          this.neuralEngine.MATCH_THRESHOLD, det.score !== undefined ? det.score : 1, 0.46);
         if (!best || res.distance < best.res.distance) best = { det, res };
       });
     }
@@ -2382,7 +2346,7 @@ class CCTVVisionSearchApp {
   }
 
   // Point the video preview and Target dropdowns at one person
-  showAsTarget(id, opts = {}) {
+  showAsTarget(id) {
     this.selectedMatchTarget = id;
     this.confirmedClipMatch = null;
     this.pendingClipHit = null;
@@ -2392,7 +2356,7 @@ class CCTVVisionSearchApp {
       if (el) el.value = id;
     });
     this.renderPeopleChoices();
-    if (!opts.skipScan && this.isCustomVideo && id !== "auto") this.startVideoScanLoop();
+    if (this.isCustomVideo && id !== "auto") this.startVideoScanLoop();
   }
 
   resetTargetToDefault() {
@@ -2617,6 +2581,9 @@ class CCTVVisionSearchApp {
     const liveTargetSelect = document.getElementById("live-target-selector");
 
     const onTargetChange = (val) => {
+      if (this.isLiveCamera && this.selectedMatchTarget !== val) {
+        this.finalizeLiveAlertIfUnmatched();
+      }
       this.selectedMatchTarget = val;
       this.multiTargets = new Set(this.gallery.some(p => p.id === val) ? [val] : []);
       this.renderPeopleChoices();
@@ -2624,6 +2591,7 @@ class CCTVVisionSearchApp {
       this.pendingClipHit = null;
       this.liveMatchHold = null;
       this.resetLiveLiveness();
+      this.resetLiveAlertState(val);
       if (targetSelect && targetSelect.value !== val) targetSelect.value = val;
       if (clipBarSelect && clipBarSelect.value !== val) clipBarSelect.value = val;
       if (liveTargetSelect && liveTargetSelect.value !== val) liveTargetSelect.value = val;
@@ -3140,6 +3108,7 @@ class CCTVVisionSearchApp {
     if (cancelBtn) cancelBtn.disabled = !isBusy;
     if (intervalSel) intervalSel.disabled = isBusy;
     if (uploadPhotoBtn) uploadPhotoBtn.disabled = isBusy;
+    this.renderCameraWall();
   }
 
   formatEtaRemaining(seconds) {
@@ -3273,16 +3242,9 @@ class CCTVVisionSearchApp {
         resolve(false);
         return;
       }
-      const waitFrame = (ok) => {
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => resolve(ok));
-        } else {
-          setTimeout(() => resolve(ok), 16);
-        }
-      };
       const clamped = Math.max(0, targetSec);
-      if (Math.abs((videoEl.currentTime || 0) - clamped) < 0.004 && videoEl.readyState >= 2) {
-        waitFrame(true);
+      if (Math.abs((videoEl.currentTime || 0) - clamped) < 0.02 && videoEl.readyState >= 2) {
+        resolve(true);
         return;
       }
       let settled = false;
@@ -3292,7 +3254,7 @@ class CCTVVisionSearchApp {
         clearTimeout(timer);
         videoEl.removeEventListener("seeked", onSeeked);
         videoEl.removeEventListener("error", onErr);
-        waitFrame(ok);
+        resolve(ok);
       };
       const onSeeked = () => done(true);
       const onErr = () => done(false);
@@ -3385,6 +3347,7 @@ class CCTVVisionSearchApp {
 
   renderHistResults() {
     this.renderMultiInspectors(true);
+    this.renderCommandDashboard();
     const section = document.getElementById("hist-results-section");
     const summary = document.getElementById("hist-results-summary");
     const listEl = document.getElementById("hist-results-list");
@@ -3495,14 +3458,7 @@ class CCTVVisionSearchApp {
   async jumpToHistoricalResult(segment, atTime) {
     if (!segment) return;
     const jumpTime = Number.isFinite(atTime) ? atTime : segment.bestTime;
-    this.videoScanJumpEpoch = (this.videoScanJumpEpoch || 0) + 1;
-    if (this.cameraScanTimer) {
-      clearTimeout(this.cameraScanTimer);
-      this.cameraScanTimer = null;
-    }
-    if (this.gallery.some(p => p.id === segment.personId)) {
-      this.showAsTarget(segment.personId, { skipScan: true });
-    }
+    if (this.gallery.some(p => p.id === segment.personId)) this.showAsTarget(segment.personId);
 
     if (segment.clipIndex >= 0 && this.uploadedClips && this.uploadedClips[segment.clipIndex]) {
       if (!this.isCustomVideo || this.activeUploadedClipIndex !== segment.clipIndex) {
@@ -3513,8 +3469,6 @@ class CCTVVisionSearchApp {
       const playBtn = document.getElementById("btn-toggle-play");
       if (playBtn) playBtn.innerText = "Play";
 
-      this.customVideoDetections = [];
-      this.lastCustomVideoDetectionTime = 0;
       this.confirmedClipMatch = null;
       this.pendingClipHit = null;
       this.lastScannedCustomTime = -1;
@@ -3565,6 +3519,7 @@ class CCTVVisionSearchApp {
 
     const runId = ++this.histSearch.runId;
     this.histSearch.searchedAt = new Date();
+    this.histSearch.camId = this.currentCamId || "cam-02";
     this.histSearch.targets = targetIds.map(id => ({ id, name: this.gallery.find(p => p.id === id).name }));
     this.histSearch.clips = this.uploadedClips;
     this.histSearch.status = "running";
@@ -3674,6 +3629,7 @@ class CCTVVisionSearchApp {
         this.updateHistProgressUI(100, totalDurationSec, totalDurationSec, `Done in ${totalSecsTook}s`);
         this.setHistStatusPill("Done", "done");
         this.renderHistResults();
+        this.recordSearchAlerts();
         this.syncHistSearchControls();
         return;
       }
@@ -3749,7 +3705,7 @@ class CCTVVisionSearchApp {
 
         for (const det of dets) for (const targetId of state.targetIds) {
           const evalRes = this.neuralEngine.evaluateFaceAgainstTarget(
-            det.descriptors || det.descriptor,
+            det.descriptor,
             state.searchGallery,
             targetId,
             this.neuralEngine.MATCH_THRESHOLD,
@@ -3759,7 +3715,7 @@ class CCTVVisionSearchApp {
 
           if (evalRes.isFound && evalRes.matchedPerson) {
             const simPct = this.neuralEngine.computeSimilarityPercent(evalRes.distance);
-            const thumb = det.faceCrop || this.captureFaceThumbFromVideo(scanVid, det.normBox);
+            const thumb = this.captureFaceThumbFromVideo(scanVid, det.normBox);
             this.recordHistoricalMatchHit({
               clipIndex,
               clipName: clip.name,
@@ -3874,6 +3830,7 @@ class CCTVVisionSearchApp {
       await this.neuralEngine.ensureLoaded();
       await this.neuralEngine.prewarmGallery(this.gallery);
       if (this.isLiveCamera) {
+        this.resetLiveAlertState(this.selectedMatchTarget);
         this.startVideoScanLoop();
       }
       this.renderCommandDashboard();
@@ -4113,6 +4070,11 @@ class CCTVVisionSearchApp {
   }
 
   stopLiveCamera(resetToArchive = true) {
+    if (this.isLiveCamera) {
+      this.finalizeLiveAlertIfUnmatched();
+    }
+    this.liveAlertState = null;
+
     if (this.cameraScanTimer) {
       clearTimeout(this.cameraScanTimer);
       this.cameraScanTimer = null;
@@ -4192,16 +4154,15 @@ class CCTVVisionSearchApp {
 
       if (shouldScan) {
         this.cameraScanBusy = true;
-        const jumpEpoch = this.videoScanJumpEpoch || 0;
         try {
           const nextSeq = (this.videoScanSeq || 0) + 1;
           const scanOpts = this.isLiveCamera
             ? { minConfidence: 0.35, retinaMinConf: 0.45, minBoxSize: 18, enhanceContrast: true, validateTexture: true, tiledScan: false }
             : {
-              minConfidence: 0.44,
-              retinaMinConf: 0.52,
-              minBoxSize: 18,
-              minVideoBoxPx: 18,
+              minConfidence: 0.46,
+              retinaMinConf: 0.54,
+              minBoxSize: 20,
+              minVideoBoxPx: 20,
               enhanceContrast: false,
               validateTexture: true,
               tiledScan: true,
@@ -4209,10 +4170,6 @@ class CCTVVisionSearchApp {
               maxEmbeds: 10
             };
           const dets = await this.neuralEngine.detectFacesFromVideo(this.videoElem, scanOpts);
-
-          if ((this.videoScanJumpEpoch || 0) !== jumpEpoch) {
-            return;
-          }
 
           if (this.isLiveCamera) {
             if (dets.length > 0) {
@@ -4448,8 +4405,6 @@ class CCTVVisionSearchApp {
     const kpiSightings = document.getElementById("kpi-sightings-count");
     const kpiAlerts = document.getElementById("kpi-alerts-count");
     const alertsContainer = document.getElementById("recent-alerts-list");
-    const webcamLabel = document.getElementById("webcam-tile-label");
-    const webcamStatus = document.getElementById("webcam-tile-status");
 
     if (kpiCams) {
       kpiCams.innerText = this.isLiveCamera ? "4 / 4" : "3 / 3";
@@ -4469,84 +4424,34 @@ class CCTVVisionSearchApp {
       kpiAlerts.innerText = String(Math.max(1, alertSightings.length));
     }
 
-    if (webcamLabel) {
-      webcamLabel.innerText = this.isLiveCamera ? "LIVE FEED" : "Ready";
-    }
-    if (webcamStatus) {
-      webcamStatus.innerText = this.isLiveCamera ? "Streaming" : "Online";
-    }
+    this.renderCameraWall();
 
     if (!alertsContainer) return;
 
     const q = this.searchQuery || "";
-    const alertItems = [];
-
-    if (this.confirmedClipMatch && this.confirmedClipMatch.person) {
-      const p = this.confirmedClipMatch.person;
-      alertItems.push({
-        badgeClass: "green",
-        badgeText: "FOUND",
-        title: `${p.name} found`,
-        sub: `${this.customVideoFileName || "Uploaded Video"} @ ${this.confirmedClipMatch.timestamp.toFixed(1)}s`,
-        sighting: null,
-        tab: "tab-investigation"
-      });
-    }
-
-    const firstFound = authSightings[0];
-    if (firstFound) {
-      alertItems.push({
-        badgeClass: "green",
-        badgeText: "FOUND",
-        title: `${firstFound.name} found`,
-        sub: firstFound.camName,
-        sighting: firstFound,
-        tab: "tab-investigation"
-      });
-    }
-
-    const unverified = this.allSightings.find(s => !s.isAuthorized);
-    alertItems.push({
-      badgeClass: "red",
-      badgeText: "NOT FOUND",
-      title: "Face not matched",
-      sub: unverified ? unverified.camName : "CAM-02: Secure Lab Corridor",
-      sighting: unverified || null,
-      tab: "tab-investigation"
-    });
-
-    const reviewItem = this.allSightings.find(s => s.camId === "cam-03") || alertSightings[0];
-    alertItems.push({
-      badgeClass: "amber",
-      badgeText: "REVIEW",
-      title: "Review candidate",
-      sub: reviewItem ? reviewItem.camName : "CAM-03: Server Vault B1",
-      sighting: reviewItem || null,
-      tab: "tab-investigation"
-    });
-
-    alertItems.push({
-      badgeClass: "blue",
-      badgeText: "INFO",
-      title: "Personnel registry synced",
-      sub: `${this.gallery.length} enrolled biometric profiles ready`,
-      sighting: null,
-      tab: "tab-gallery"
-    });
+    // Real results from every finished search, newest first
+    const alertItems = this.getAlertHistory().map(a => ({
+      ...a,
+      sub: `${a.sub} | ${this.formatAlertTime(a.at)}`,
+      segment: a.clips && a.clips === this.uploadedClips ? a.segment : null
+    }));
+    alertsContainer.style.maxHeight = "430px";
+    alertsContainer.style.overflowY = "auto";
 
     const visibleAlerts = alertItems.filter(item =>
       !q || item.title.toLowerCase().includes(q) || item.sub.toLowerCase().includes(q)
-    ).slice(0, 4);
+    ).slice(0, 100);
 
     alertsContainer.innerHTML = "";
     if (visibleAlerts.length === 0) {
-      alertsContainer.innerHTML = `<div style="padding:16px; color:var(--text-muted); font-size:0.82rem;">No alerts match "${q}".</div>`;
+      alertsContainer.innerHTML = `<div style="padding:16px; color:var(--text-muted); font-size:0.82rem;">${q ? `No alerts match "${q}".` : "No search results yet. Search a video in Investigation and the results will show here."}</div>`;
       return;
     }
 
     visibleAlerts.forEach(item => {
       const row = document.createElement("div");
       row.className = "alert-row";
+      row.style.cursor = "default";
       row.innerHTML = `
         <span class="alert-badge ${item.badgeClass}">${item.badgeText}</span>
         <div class="alert-text">
@@ -4554,15 +4459,352 @@ class CCTVVisionSearchApp {
           <span>${item.sub}</span>
         </div>
       `;
-      row.addEventListener("click", () => {
-        if (item.sighting) {
-          this.seekToSighting(item.sighting);
-        } else if (item.tab) {
-          const btn = document.querySelector(`.nav-tab[data-tab="${item.tab}"]`);
-          if (btn) btn.click();
-        }
-      });
       alertsContainer.appendChild(row);
+    });
+  }
+
+  getCameraWallState() {
+    if (!this.cameraWallState) {
+      try {
+        this.cameraWallState = JSON.parse(localStorage.getItem("cctv-camera-wall-v1") || "{}");
+      } catch (err) {
+        this.cameraWallState = {};
+      }
+    }
+    return this.cameraWallState;
+  }
+
+  setCameraWallResult(camId, entry) {
+    if (!camId) return;
+    const state = this.getCameraWallState();
+    state[camId] = entry;
+    try {
+      localStorage.setItem("cctv-camera-wall-v1", JSON.stringify(state));
+    } catch (err) {
+      console.warn("Could not save camera wall state", err);
+    }
+  }
+
+  renderCameraWall() {
+    const wallState = this.getCameraWallState();
+    if (this.getAlertHistory().length === 0 && Object.keys(wallState).length > 0) {
+      this.cameraWallState = {};
+      try {
+        localStorage.removeItem("cctv-camera-wall-v1");
+      } catch (err) {}
+    }
+
+    const applyTile = (boxId, labelId, statusId, tileState) => {
+      const boxEl = document.getElementById(boxId);
+      const labelEl = document.getElementById(labelId);
+      const statusEl = document.getElementById(statusId);
+      if (boxEl) boxEl.className = `tile-box ${tileState.boxClass || "muted"}`;
+      if (labelEl) labelEl.innerText = tileState.label || "Standby";
+      if (statusEl) {
+        statusEl.innerText = tileState.statusText || "Online";
+        statusEl.className = `tile-status ${tileState.statusClass || "online"}`;
+      }
+    };
+
+    const currentWall = this.getCameraWallState();
+    ["cam-01", "cam-02", "cam-03"].forEach((camId) => {
+      const searchCam = (this.histSearch && this.histSearch.camId) || this.currentCamId || "cam-02";
+      let tileState;
+      if (this.histSearch && (this.histSearch.status === "running" || this.histSearch.status === "paused") && searchCam === camId) {
+        tileState = {
+          boxClass: "amber",
+          label: this.histSearch.status === "paused" ? "Paused" : "Searching...",
+          statusText: "Scanning",
+          statusClass: "amber"
+        };
+      } else if (this.isCustomVideo && this.confirmedClipMatch && (this.currentCamId || "cam-02") === camId) {
+        tileState = {
+          boxClass: "green",
+          label: (this.confirmedClipMatch.person && this.confirmedClipMatch.person.name) || "FOUND",
+          statusText: "Match found",
+          statusClass: "online"
+        };
+      } else if (currentWall[camId]) {
+        tileState = currentWall[camId];
+      } else {
+        tileState = {
+          boxClass: "muted",
+          label: "Standby",
+          statusText: "Online",
+          statusClass: "online"
+        };
+      }
+      applyTile(`${camId}-box`, `${camId}-label`, `${camId}-status`, tileState);
+    });
+
+    let webcamState;
+    if (this.isLiveCamera) {
+      if (this.liveAlertState && this.liveAlertState.recordedFound && currentWall.webcam && currentWall.webcam.boxClass === "green") {
+        webcamState = { ...currentWall.webcam, statusText: "Streaming", statusClass: "online" };
+      } else if (this.liveAlertState && this.liveAlertState.recordedNotFound) {
+        webcamState = { boxClass: "red", label: "NOT FOUND", statusText: "Streaming", statusClass: "red" };
+      } else {
+        webcamState = { boxClass: "green", label: "LIVE FEED", statusText: "Streaming", statusClass: "online" };
+      }
+    } else if (currentWall.webcam) {
+      webcamState = {
+        ...currentWall.webcam,
+        statusText: "Online",
+        statusClass: currentWall.webcam.boxClass === "red" ? "red" : "online"
+      };
+    } else {
+      const latestLiveAlert = this.getAlertHistory().find(a => a.tab === "tab-live-camera");
+      if (latestLiveAlert && latestLiveAlert.badgeText === "FOUND") {
+        webcamState = {
+          boxClass: "green",
+          label: (latestLiveAlert.title || "FOUND").replace(/ found$/i, "") || "FOUND",
+          statusText: "Online",
+          statusClass: "online"
+        };
+      } else if (latestLiveAlert && latestLiveAlert.badgeText === "NOT FOUND") {
+        webcamState = {
+          boxClass: "red",
+          label: "NOT FOUND",
+          statusText: "Online",
+          statusClass: "red"
+        };
+      } else {
+        webcamState = {
+          boxClass: "muted",
+          label: "Ready",
+          statusText: "Online",
+          statusClass: "online"
+        };
+      }
+    }
+    applyTile("webcam-tile-box", "webcam-tile-label", "webcam-tile-status", webcamState);
+  }
+
+  // Alerts from earlier searches are kept (in this browser) so they are not lost
+  getAlertHistory() {
+    if (!this.alertHistory) {
+      try {
+        this.alertHistory = JSON.parse(localStorage.getItem("cctv-recent-alerts-v1") || "[]");
+      } catch (err) {
+        this.alertHistory = [];
+      }
+    }
+    return this.alertHistory;
+  }
+
+  // Get saved alerts from the database and merge them with this browser's copy
+  async loadAlertHistory() {
+    try {
+      const res = await fetch("/api/alerts");
+      if (!res.ok) return;
+      const server = await res.json();
+      const known = new Set(server.map(a => a.id));
+      const local = this.getAlertHistory();
+      const onlyLocal = local.filter(a => !known.has(a.id)).map(({ clips, segment, ...text }) => text);
+      if (onlyLocal.length) this.saveAlertsToServer(onlyLocal); // alerts saved before the database existed
+
+      const keep = new Map();
+      [...server, ...local].forEach(a => { if (!keep.has(a.id)) keep.set(a.id, a); });
+      this.alertHistory = [...keep.values()].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
+      this.cacheAlertHistory();
+      this.renderCommandDashboard();
+    } catch (err) {
+      console.warn("Could not load alert history", err);
+    }
+  }
+
+  saveAlertsToServer(items) {
+    fetch("/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(items)
+    }).catch(err => console.warn("Could not save alerts", err));
+  }
+
+  cacheAlertHistory() {
+    try {
+      // The video and result details cannot be saved, only the text of each alert
+      const saved = this.alertHistory.map(({ clips, segment, ...text }) => text);
+      localStorage.setItem("cctv-recent-alerts-v1", JSON.stringify(saved));
+    } catch (err) {
+      console.warn("Could not cache alert history", err);
+    }
+  }
+
+  // Called once when a search finishes: add one alert per person
+  recordSearchAlerts() {
+    const search = this.histSearch;
+    if (search.status !== "completed" || search.alertsRecordedFor === search.runId) return;
+    search.alertsRecordedFor = search.runId;
+
+    const at = new Date().toISOString();
+    const fresh = this.getSearchAlerts().map((a, i) => ({ ...a, id: `${at}-${i}`, at, clips: search.clips }));
+    const camId = search.camId || this.currentCamId || "cam-02";
+    const foundAlerts = fresh.filter(a => a.badgeText === "FOUND");
+    const reviewAlerts = fresh.filter(a => a.badgeText === "REVIEW");
+    if (foundAlerts.length > 0) {
+      const firstName = (foundAlerts[0].title || "FOUND").replace(/ found$/i, "");
+      this.setCameraWallResult(camId, {
+        boxClass: "green",
+        label: foundAlerts.length > 1 ? `${firstName} +${foundAlerts.length - 1}` : firstName,
+        statusText: "Match found",
+        statusClass: "online"
+      });
+    } else if (reviewAlerts.length > 0) {
+      const reviewName = (reviewAlerts[0].title || "Review").replace(/^Review /i, "");
+      this.setCameraWallResult(camId, {
+        boxClass: "amber",
+        label: `Review: ${reviewName}`,
+        statusText: "Needs review",
+        statusClass: "amber"
+      });
+    } else if (fresh.length > 0) {
+      this.setCameraWallResult(camId, {
+        boxClass: "red",
+        label: "NOT FOUND",
+        statusText: "No match",
+        statusClass: "red"
+      });
+    }
+    this.alertHistory = [...fresh, ...this.getAlertHistory()].slice(0, 100);
+    this.cacheAlertHistory();
+    this.saveAlertsToServer(fresh.map(({ clips, segment, ...text }) => text));
+    this.renderCommandDashboard();
+  }
+
+  resetLiveAlertState(targetKey = this.selectedMatchTarget) {
+    this.liveAlertState = {
+      targetKey: targetKey || "auto",
+      startedAt: performance.now(),
+      readyAt: 0,
+      nonMatchSince: 0,
+      maxSimPct: 0,
+      recordedFound: false,
+      recordedNotFound: false
+    };
+  }
+
+  recordLiveCameraAlert({ isFound, person, targetName, simPct }) {
+    const at = new Date().toISOString();
+    const id = `live-${at}-${Math.random().toString(36).slice(2, 7)}`;
+    const displayName = (person && person.name) || targetName || "Target";
+    const entry = isFound
+      ? {
+          id,
+          at,
+          badgeClass: "green",
+          badgeText: "FOUND",
+          title: `${displayName} found`,
+          sub: `Live camera | ${simPct}% match | Liveness verified`,
+          tab: "tab-live-camera"
+        }
+      : {
+          id,
+          at,
+          badgeClass: "red",
+          badgeText: "NOT FOUND",
+          title: `${displayName} not found`,
+          sub: `Live camera | ${simPct > 0 ? `best ${simPct}%` : "No match"}`,
+          tab: "tab-live-camera"
+        };
+    this.setCameraWallResult("webcam", isFound
+      ? { boxClass: "green", label: displayName, statusText: this.isLiveCamera ? "Streaming" : "Online", statusClass: "online" }
+      : { boxClass: "red", label: "NOT FOUND", statusText: this.isLiveCamera ? "Streaming" : "Online", statusClass: "red" }
+    );
+    this.alertHistory = [entry, ...this.getAlertHistory()].slice(0, 100);
+    this.cacheAlertHistory();
+    this.saveAlertsToServer([entry]);
+    this.renderCommandDashboard();
+  }
+
+  updateLiveAlertTracking({ isAuthorized, livenessPending, person, selectedTargetPerson, simPct, activeFaceCount }) {
+    if (!this.isLiveCamera || !this.neuralEngine || !this.neuralEngine.isReady) return;
+    const targetKey = this.selectedMatchTarget;
+    if (!targetKey || targetKey === "auto") return;
+
+    if (!this.liveAlertState || this.liveAlertState.targetKey !== targetKey) {
+      this.resetLiveAlertState(targetKey);
+    }
+    const st = this.liveAlertState;
+    const now = performance.now();
+    if (!st.readyAt) st.readyAt = now;
+    if (Number.isFinite(simPct) && simPct > st.maxSimPct) st.maxSimPct = simPct;
+
+    if (isAuthorized && person) {
+      st.nonMatchSince = 0;
+      if (!st.recordedFound) {
+        st.recordedFound = true;
+        this.recordLiveCameraAlert({ isFound: true, person, simPct });
+      }
+      return;
+    }
+
+    if (!st.recordedFound && !st.recordedNotFound) {
+      if (livenessPending) {
+        st.nonMatchSince = 0;
+        return;
+      }
+      const waitMs = activeFaceCount > 0 || targetKey === "unknown" ? 2500 : 6000;
+      if (!st.nonMatchSince) st.nonMatchSince = now;
+      if (now - st.nonMatchSince >= waitMs) {
+        st.recordedNotFound = true;
+        const targetName = selectedTargetPerson
+          ? selectedTargetPerson.name
+          : (targetKey === "unknown" ? "Unregistered intruder" : "Target");
+        this.recordLiveCameraAlert({ isFound: false, targetName, simPct: st.maxSimPct });
+      }
+    }
+  }
+
+  finalizeLiveAlertIfUnmatched() {
+    if (!this.isLiveCamera || !this.neuralEngine || !this.neuralEngine.isReady) return;
+    const targetKey = this.selectedMatchTarget;
+    if (!targetKey || targetKey === "auto") return;
+    const st = this.liveAlertState;
+    if (!st || st.targetKey !== targetKey || st.recordedFound || st.recordedNotFound) return;
+    if (performance.now() - (st.readyAt || st.startedAt) < 1200) return;
+
+    st.recordedNotFound = true;
+    const person = this.gallery.find(p => p.id === targetKey) || null;
+    const targetName = person
+      ? person.name
+      : (targetKey === "unknown" ? "Unregistered intruder" : "Target");
+    this.recordLiveCameraAlert({ isFound: false, targetName, simPct: st.maxSimPct });
+  }
+
+  formatAlertTime(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return "";
+    return d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+
+  // One alert per person from the latest finished search: found, needs review or not found
+  getSearchAlerts() {
+    const search = this.histSearch;
+    const targets = search.targets || [];
+    const results = search.results || [];
+    if (!search.searchedAt || !targets.length || search.clips !== this.uploadedClips) return [];
+    if (search.status !== "completed" && !results.length) return [];
+
+    const clips = search.clips || [];
+    return targets.map(t => {
+      const windows = results.filter(r => r.personId === t.id && r.clipIndex >= 0);
+      if (!windows.length) {
+        const where = clips.length > 1 ? `${clips.length} videos` : (clips[0]?.name || "the video");
+        return { badgeClass: "red", badgeText: "NOT FOUND", title: `${t.name} not found`, sub: `Searched in ${where}`, segment: null, tab: "tab-investigation" };
+      }
+      const best = windows.reduce((a, b) => (b.bestSimilarity > a.bestSimilarity ? b : a));
+      const strong = best.bestSimilarity >= 65;
+      const videos = new Set(windows.map(w => w.clipIndex)).size;
+      const where = videos > 1 ? `${videos} videos` : best.clipName;
+      return {
+        badgeClass: strong ? "green" : "amber",
+        badgeText: strong ? "FOUND" : "REVIEW",
+        title: strong ? `${t.name} found` : `Review ${t.name}`,
+        sub: `${where} | best ${best.bestSimilarity}% at ${this.formatHitTime(best.bestTime)}`,
+        segment: best,
+        tab: "tab-investigation"
+      };
     });
   }
 
@@ -5073,11 +5315,10 @@ class CCTVVisionSearchApp {
 
     const cachedCount = this.gallery.filter(p => this.neuralEngine.getCachedDescriptor(p)).length;
     let primaryMatch = null;
-    const labelRects = []; // label boxes already drawn this frame (to avoid overlaps)
 
     activeDetections.forEach(det => {
       const evalResult = this.neuralEngine.evaluateFaceAgainstTarget(
-        det.descriptors || det.descriptor,
+        det.descriptor,
         activeGallery,
         this.selectedMatchTarget,
         modeOpts.matchThreshold,
@@ -5160,36 +5401,10 @@ class CCTVVisionSearchApp {
           ? `LIVENESS CHECK: BLINK OR TURN HEAD (${simPct}%)`
           : `NOT FOUND (${selectedTargetPerson ? selectedTargetPerson.name : "UNREGISTERED"}: ${simPct}%)`;
 
-      const distVal = isFinite(rawDist) ? rawDist.toFixed(3) : "N/A";
-      const subText = isFound && displayPerson
-        ? (this.isLiveCamera ? `LIVENESS VERIFIED | ${displayPerson.clearance}` : `ACCESS GRANTED | ${displayPerson.clearance}`)
-        : livenessPending
-          ? `ANTI-SPOOF GATE ACTIVE | d=${distVal}`
-          : `NOT DETECTED IN ${modeOpts.sourceWord} (d=${distVal})`;
-
-      // Size the label to fit BOTH lines of text (the sub-text used to overflow its background)
       ctx.font = "bold 12px 'JetBrains Mono', monospace";
-      const tagTextW = ctx.measureText(tagText).width + 18;
-      ctx.font = "10px 'JetBrains Mono', monospace";
-      const subTextW = ctx.measureText(subText).width + 12;
-      ctx.font = "bold 12px 'JetBrains Mono', monospace";
-      const tagWidth = Math.max(bw + 40, tagTextW, subTextW);
+      const tagWidth = Math.max(bw + 40, ctx.measureText(tagText).width + 18);
       const tagX = Math.max(4, Math.min(bx, width - tagWidth - 6));
-      let labelY = Math.max(28, by);
-      let subY = Math.min(height - 22, by + bh + 4);
-
-      // Nudge labels so neighbouring faces do not draw on top of each other
-      const hits = (r) => labelRects.some(o =>
-        r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y);
-      const tagStep = by > 80 ? -26 : 26;
-      for (let i = 0; i < 6 && hits({ x: tagX, y: labelY - 26, w: tagWidth, h: 24 }); i++) {
-        labelY += tagStep;
-      }
-      for (let i = 0; i < 6 && hits({ x: tagX, y: subY, w: tagWidth, h: 18 }); i++) {
-        subY = Math.min(height - 22, subY + 20);
-      }
-      labelRects.push({ x: tagX, y: labelY - 26, w: tagWidth, h: 24 });
-      labelRects.push({ x: tagX, y: subY, w: tagWidth, h: 18 });
+      const labelY = Math.max(28, by);
 
       ctx.fillStyle = isFound
         ? "rgba(16, 185, 129, 0.95)"
@@ -5198,6 +5413,13 @@ class CCTVVisionSearchApp {
       ctx.fillStyle = "#ffffff";
       ctx.fillText(tagText, tagX + 8, labelY - 9);
 
+      const distVal = isFinite(rawDist) ? rawDist.toFixed(3) : "N/A";
+      const subText = isFound && displayPerson
+        ? (this.isLiveCamera ? `LIVENESS VERIFIED | ${displayPerson.clearance}` : `ACCESS GRANTED | ${displayPerson.clearance}`)
+        : livenessPending
+          ? `ANTI-SPOOF GATE ACTIVE | d=${distVal}`
+          : `NOT DETECTED IN ${modeOpts.sourceWord} (d=${distVal})`;
+      const subY = Math.min(height - 22, by + bh + 4);
       ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
       ctx.fillRect(tagX, subY, tagWidth, 18);
       ctx.fillStyle = isFound ? "#6ee7b7" : (livenessPending ? "#fde68a" : "#fca5a5");
@@ -5341,6 +5563,17 @@ class CCTVVisionSearchApp {
 
     const primarySimPct = Number.isFinite(primaryMatch.similarityPct) ? primaryMatch.similarityPct : 0;
 
+    if (this.isLiveCamera) {
+      this.updateLiveAlertTracking({
+        isAuthorized: primaryMatch.isAuthorized,
+        livenessPending: primaryMatch.livenessPending,
+        person: primaryMatch.person,
+        selectedTargetPerson,
+        simPct: primarySimPct,
+        activeFaceCount: activeDetections.length
+      });
+    }
+
     if (modeOpts.isLiveTab) {
       this.syncLiveLivenessPill();
       this.updateLiveCameraInspector({
@@ -5389,9 +5622,8 @@ class CCTVVisionSearchApp {
         } else if (primaryMatch.isAuthorized && primaryMatch.person) {
           const p = primaryMatch.person;
           hudElem.className = "hud-bottom-left status-found";
-          const earlierFrame = activeDetections.length > 0 && primaryMatch.snapshotCanvas ? " (EARLIER FRAME)" : "";
           hudElem.innerText = lockedMatch && (!activeDetections.length || primaryMatch.snapshotCanvas)
-            ? `TARGET FOUND: ${p.name} (${p.badge}) | ${primarySimPct}% SIMILARITY | CONFIRMED @ ${lockedMatch.timestamp.toFixed(1)}s${earlierFrame}`
+            ? `TARGET FOUND: ${p.name} (${p.badge}) | ${primarySimPct}% SIMILARITY | CONFIRMED @ ${lockedMatch.timestamp.toFixed(1)}s`
             : `TARGET FOUND: ${p.name} (${p.badge}) | ${primarySimPct}% SIMILARITY | ACCESS GRANTED`;
         } else if (activeDetections.length > 0) {
           hudElem.className = "hud-bottom-left status-notfound";
@@ -5525,7 +5757,7 @@ class CCTVVisionSearchApp {
         sourceWord: "VIDEO",
         emptyPrompt: "NO TARGET FACE DETECTED",
         matchThreshold: this.neuralEngine.MATCH_THRESHOLD,
-        minMatchScore: 0.44
+        minMatchScore: 0.46
       });
       return;
     }

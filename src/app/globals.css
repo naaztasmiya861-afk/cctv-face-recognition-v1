@@ -718,13 +718,24 @@ body {
 
 .tile-box.red {
   border-color: #ef4444;
-  left: 70%;
+}
+
+.tile-box.amber {
+  border-color: #f59e0b;
+}
+
+.tile-box.muted {
+  border: 1.5px dashed rgba(148, 163, 184, 0.45);
 }
 
 .tile-box-tag {
   position: absolute;
-  top: -18px;
-  left: -1px;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 0.62rem;
   font-weight: 700;
@@ -737,6 +748,15 @@ body {
 
 .tile-box.red .tile-box-tag {
   background: #ef4444;
+}
+
+.tile-box.amber .tile-box-tag {
+  background: #d97706;
+}
+
+.tile-box.muted .tile-box-tag {
+  background: #334155;
+  color: #cbd5e1;
 }
 
 .camera-tile-footer {
@@ -763,6 +783,14 @@ body {
   font-weight: 600;
   color: #059669;
   white-space: nowrap;
+}
+
+.tile-status.amber {
+  color: #d97706;
+}
+
+.tile-status.red {
+  color: #dc2626;
 }
 
 .recent-alerts-list {

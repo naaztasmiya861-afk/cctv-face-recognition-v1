@@ -45,6 +45,13 @@ async function initializeDatabase(db) {
   `);
 
   await db.query("ALTER TABLE personnel ADD COLUMN IF NOT EXISTS extra_photos JSONB");
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS search_alerts (
+      id TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL, badge_class TEXT, badge_text TEXT,
+      title TEXT, sub TEXT, tab TEXT
+    );
+    CREATE INDEX IF NOT EXISTS search_alerts_at_idx ON search_alerts (at DESC);
+  `);
 
   const people = await db.query("SELECT COUNT(*)::int AS count FROM personnel");
   if (people.rows[0].count === 0 && process.env.SKIP_LEGACY_GALLERY_IMPORT !== "1" && fs.existsSync(GALLERY_FILE)) {
@@ -137,6 +144,25 @@ export async function saveRecognitionSettings(c) {
     VALUES ('default',$1,$2,$3,$4,NOW()) ON CONFLICT (key) DO UPDATE SET strict=EXCLUDED.strict,
     video=EXCLUDED.video,live=EXCLUDED.live,margin=EXCLUDED.margin,updated_at=NOW()`,[+c.strict,+c.video,+c.live,+c.margin]);
   return getRecognitionSettings();
+}
+// Recent alerts from finished searches: kept in the database so they survive reloads
+export async function listSearchAlerts() {
+  const {rows}=await (await getDb()).query("SELECT * FROM search_alerts ORDER BY at DESC LIMIT 100");
+  return rows.map(r=>({id:r.id,at:new Date(r.at).toISOString(),badgeClass:r.badge_class,badgeText:r.badge_text,
+    title:r.title,sub:r.sub,tab:r.tab}));
+}
+export async function addSearchAlerts(items) {
+  const db=await getDb();
+  let added=0;
+  for(const a of items.slice(0,100)) {
+    if(!a?.id||!a?.title||isNaN(new Date(a.at))) continue;
+    const res=await db.query(`INSERT INTO search_alerts (id,at,badge_class,badge_text,title,sub,tab)
+      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO NOTHING`,
+      [String(a.id),new Date(a.at),a.badgeClass||"",a.badgeText||"",a.title,a.sub||"",a.tab||"tab-investigation"]);
+    added+=res.rowCount;
+  }
+  await db.query("DELETE FROM search_alerts WHERE id NOT IN (SELECT id FROM search_alerts ORDER BY at DESC LIMIT 200)");
+  return added;
 }
 export async function listSightings() {
   const {rows}=await (await getDb()).query("SELECT * FROM sightings ORDER BY created_at DESC LIMIT 500");
