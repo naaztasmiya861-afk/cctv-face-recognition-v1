@@ -30,10 +30,9 @@ export default function Modals() {
                 </div>
               </div>
               <div className="photo-input-group">
-                <label>Reference Photos (up to 5):</label>
-                <input type="file" id="enroll-photo-file" accept="image/*" multiple className="file-input-styled" />
-                <span className="subtext">Select several clear photos of the same person: front, slight left and right, different light.</span>
-                <span className="subtext" id="enroll-photo-count" />
+                <label>Reference Photo (Clear Portrait):</label>
+                <input type="file" id="enroll-photo-file" accept="image/*" className="file-input-styled" />
+                <span className="subtext">Used directly for in-browser ArcFace 512-D facial descriptor extraction.</span>
               </div>
             </div>
 

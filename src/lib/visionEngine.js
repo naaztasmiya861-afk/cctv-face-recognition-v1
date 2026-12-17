@@ -1319,7 +1319,6 @@ class NeuralFaceEngine {
   }
 }
 
-const MAX_ENROLL_PHOTOS = 5;
 const MAX_SEARCH_PEOPLE = 3;
 
 // Read a photo and shrink it (longest side 800 px) so several fit in the database
@@ -2795,18 +2794,11 @@ class CCTVVisionSearchApp {
 
     const photoFileInput = document.getElementById("enroll-photo-file");
     photoFileInput.addEventListener("change", (e) => {
-      const files = Array.from(e.target.files || []).slice(0, MAX_ENROLL_PHOTOS);
-      if (!files.length) return;
-      const tooMany = e.target.files.length > MAX_ENROLL_PHOTOS;
-      // Kept as a promise so submitting early still gets every photo
-      this.enrollPhotosPromise = Promise.all(files.map(readPhotoResized))
-        .then(list => list.filter(Boolean));
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      this.enrollPhotosPromise = readPhotoResized(file)
+        .then(photo => (photo ? [photo] : []));
       this.enrollPhotosPromise.then(photos => {
-        const info = document.getElementById("enroll-photo-count");
-        if (info) {
-          info.innerText = `${photos.length} photo${photos.length === 1 ? "" : "s"} selected`
-            + (tooMany ? ` (only the first ${MAX_ENROLL_PHOTOS} are used)` : "");
-        }
         if (!photos.length) return;
         const previewImg = document.getElementById("enroll-photo-preview");
         previewImg.src = photos[0];
@@ -4273,25 +4265,12 @@ class CCTVVisionSearchApp {
     const selected = this.enrollPhotosPromise ? await this.enrollPhotosPromise : [];
     this.enrollPhotosPromise = null;
 
-    // Keep only photos in which a face can be read
-    let photos = selected;
-    let skipped = 0;
     let noFace = false;
     if (selected.length && this.neuralEngine && await this.neuralEngine.ensureLoaded()) {
-      const usable = [];
-      for (const item of selected) {
-        const det = await this.neuralEngine.extractDescriptorFromPhoto(item).catch(() => null);
-        if (det && det.descriptor) usable.push(item);
-      }
-      if (usable.length) {
-        photos = usable;
-        skipped = selected.length - usable.length;
-      } else {
-        photos = selected.slice(0, 1);
-        noFace = true;
-      }
+      const det = await this.neuralEngine.extractDescriptorFromPhoto(selected[0]).catch(() => null);
+      if (!det || !det.descriptor) noFace = true;
     }
-    const photo = photos[0] || createCustomAvatar(initials, color);
+    const photo = selected[0] || createCustomAvatar(initials, color);
 
     const newPerson = {
       id: newId,
@@ -4304,12 +4283,12 @@ class CCTVVisionSearchApp {
       photo,
       baseFeatureSeed: seed,
       enrolledAt: "Just now (ArcFace 512-D DB)",
-      extraPhotos: photos.slice(1),
-      photosCount: Math.max(1, photos.length),
+      extraPhotos: [],
+      photosCount: 1,
       vector: []
     };
 
-    if (photos.length && this.neuralEngine) {
+    if (selected.length && this.neuralEngine) {
       await this.neuralEngine.ensurePersonDescriptor(newPerson);
     }
 
@@ -4329,8 +4308,6 @@ class CCTVVisionSearchApp {
     }
 
     // Reset upload state
-    const countInfo = document.getElementById("enroll-photo-count");
-    if (countInfo) countInfo.innerText = "";
     document.getElementById("enroll-photo-file").value = "";
     document.getElementById("enroll-photo-preview").style.display = "none";
     document.getElementById("enroll-photo-placeholder").style.display = "flex";
@@ -4341,10 +4318,10 @@ class CCTVVisionSearchApp {
     this.selectTargetProfile(newPerson.id);
 
     const photoNote = noFace
-      ? "Warning: no clear face was found in the photos, so matching may not work."
-      : `Photos used: ${photos.length}${skipped ? ` (${skipped} skipped, no clear face)` : ""}`;
+      ? "Warning: no clear face was found in the photo, so matching may not work."
+      : "";
 
-    alert(`Successfully enrolled: "${name}" (${badge})!\n${photoNote}\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
+    alert(`Successfully enrolled: "${name}" (${badge})!${photoNote ? `\n${photoNote}` : ""}\n\nSaved to database. Target set to ${name} — video verification will now check for this person!`);
   }
 
   // --- 8. Delete Enrolled Person (with Database API call) ---
