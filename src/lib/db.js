@@ -10,13 +10,17 @@ let pool;
 let initPromise;
 
 function resolveConnectionString() {
-  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  const envUrl = (process.env.DATABASE_URL || "").trim();
+  const isLocalhostUrl = /^postgres(ql)?:\/\/[^/]*@(localhost|127\.0\.0\.1)(:|\/|$)/i.test(envUrl);
+  const isNetlify = Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+  if (envUrl && !(isNetlify && isLocalhostUrl)) return envUrl;
   if (process.env.NETLIFY_DB_URL) return process.env.NETLIFY_DB_URL;
   try {
     const netlifyUrl = getConnectionString();
     if (netlifyUrl) return netlifyUrl;
   } catch {}
-  return "";
+  return envUrl && !isNetlify ? envUrl : "";
 }
 
 function getPool() {
