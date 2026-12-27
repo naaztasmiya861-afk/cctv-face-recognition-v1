@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import pg from "pg";
+import { getConnectionString } from "@netlify/database";
 import { hashPassword } from "./auth.js";
 
 const { Pool } = pg;
@@ -8,9 +9,20 @@ const GALLERY_FILE = path.join(process.cwd(), "database", "gallery.json");
 let pool;
 let initPromise;
 
+function resolveConnectionString() {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  if (process.env.NETLIFY_DB_URL) return process.env.NETLIFY_DB_URL;
+  try {
+    const netlifyUrl = getConnectionString();
+    if (netlifyUrl) return netlifyUrl;
+  } catch {}
+  return "";
+}
+
 function getPool() {
-  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is not configured. Add it to .env.local and start PostgreSQL.");
-  if (!pool) pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
+  const connectionString = resolveConnectionString();
+  if (!connectionString) throw new Error("DATABASE_URL is not configured. Add it to .env.local and start PostgreSQL.");
+  if (!pool) pool = new Pool({ connectionString, max: 10, connectionTimeoutMillis: 5000 });
   return pool;
 }
 
